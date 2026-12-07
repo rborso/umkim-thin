@@ -50,6 +50,19 @@
       font-size: .9rem; text-decoration: none; text-underline-offset: .18em;
     }
     .account-link:hover, .account-link:focus-visible { text-decoration: underline; }
+    .security {
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+      margin-bottom: 1.5rem; padding: 1rem 1.15rem; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 14px;
+    }
+    .security h2 { margin: 0 0 .2rem; font-size: 1rem; letter-spacing: -.01em; }
+    .security p { margin: 0; color: var(--muted); font-size: .9rem; }
+    .security button {
+      flex: none; padding: .5rem .8rem; color: var(--accent); background: transparent;
+      border: 1px solid var(--accent); border-radius: 9px; font: inherit; font-weight: 650; cursor: pointer;
+    }
+    .security button:disabled { opacity: .55; cursor: default; }
+    .security a { color: var(--accent); text-underline-offset: .18em; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 1rem; }
     .card {
       display: flex; flex-direction: column; min-height: 168px; padding: 1.15rem;
@@ -98,6 +111,13 @@
            data-i18n="changePassword" hidden>Change password</a>
       </div>
     </header>
+    <section class="security" id="security" aria-live="polite" hidden>
+      <div>
+        <h2 data-i18n="mfaTitle">Two-factor authentication</h2>
+        <p id="mfa-state"></p>
+      </div>
+      <button type="button" id="mfa-toggle" hidden></button>
+    </section>
     <section class="grid" id="apps" aria-live="polite">
       <p class="empty" data-i18n="loading">Loading apps…</p>
     </section>
@@ -119,6 +139,16 @@
         changePassword: 'Change password',
         accountTitle: 'Opens the directory (LLDAP) in a new tab; sign in with your directory account',
         loadError: 'Could not load the app list. Reload the page or contact the administrator.',
+        mfaTitle: 'Two-factor authentication',
+        mfaOptional: 'Optional. You can enable a code for your account.',
+        mfaExcluded: 'Optional. You opted out; enable it again if you change your mind.',
+        mfaEnforced: 'Enabled. You will be asked for a code at the portal.',
+        mfaRequired: 'Required by the administrator for everyone.',
+        mfaEnable: 'Enable',
+        mfaDisable: 'Turn off',
+        mfaEnroll: 'Manage or enroll in the portal',
+        mfaNext: 'Sign out and back in to activate the code. Enroll in the portal if you have not yet.',
+        mfaError: 'Could not change two-factor authentication.',
       },
       hu: {
         title: 'Otthon',
@@ -135,6 +165,16 @@
         changePassword: 'Jelszó módosítása',
         accountTitle: 'Megnyitja a címtárat (LLDAP) új lapon; jelentkezz be a címtár-fiókoddal',
         loadError: 'Nem sikerült betölteni az alkalmazáslistát. Töltsd újra az oldalt, vagy keresd az adminisztrátort.',
+        mfaTitle: 'Kétfaktoros hitelesítés',
+        mfaOptional: 'Választható. Engedélyezhetsz egy kódot a fiókodhoz.',
+        mfaExcluded: 'Választható. Kikapcsoltad; engedélyezd újra, ha meggondolnád.',
+        mfaEnforced: 'Engedélyezve. A portál kérni fogja a kódot.',
+        mfaRequired: 'Az adminisztrátor mindenki számára kötelezővé tette.',
+        mfaEnable: 'Engedélyezés',
+        mfaDisable: 'Kikapcsolás',
+        mfaEnroll: 'Kezelés vagy regisztráció a portálon',
+        mfaNext: 'Jelentkezz ki és be újra, hogy a kód aktív legyen. Ha még nincs, regisztrálj a portálon.',
+        mfaError: 'Nem sikerült módosítani a kétfaktoros hitelesítést.',
       },
     };
 
@@ -203,6 +243,75 @@
     const grid = document.getElementById('apps');
     const user = document.getElementById('user');
     const account = document.getElementById('account');
+    const security = document.getElementById('security');
+    const mfaState = document.getElementById('mfa-state');
+    const mfaToggle = document.getElementById('mfa-toggle');
+    let mfaMode = 'off';
+    let portalURL = '';
+
+    function mfaPortalLink() {
+      return portalURL ? portalURL + '/settings/two-factor-authentication' : '';
+    }
+
+    function renderMFA(state) {
+      mfaMode = state.mode || 'off';
+      if (mfaMode === 'off') {
+        security.hidden = true;
+        return;
+      }
+      security.hidden = false;
+      const link = mfaPortalLink();
+      let text = mfaMode === 'required' ? t.mfaRequired
+        : state.enforced ? t.mfaEnforced
+          : state.excluded ? t.mfaExcluded : t.mfaOptional;
+      if (link) {
+        text += ' <a href="' + link + '" target="_blank" rel="noopener">' + t.mfaEnroll + '</a>';
+      }
+      mfaState.innerHTML = text;
+      if (mfaMode === 'required') {
+        mfaToggle.hidden = true;
+        return;
+      }
+      mfaToggle.hidden = false;
+      mfaToggle.disabled = false;
+      mfaToggle.textContent = state.enforced ? t.mfaDisable : t.mfaEnable;
+      mfaToggle.onclick = () => toggleMFA(!state.enforced);
+    }
+
+    async function loadMFA() {
+      try {
+        const res = await fetch('/api/home/mfa', { cache: 'no-store', headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        renderMFA(await res.json());
+      } catch (_) {
+        security.hidden = true;
+      }
+    }
+
+    async function toggleMFA(enable) {
+      mfaToggle.disabled = true;
+      try {
+        const res = await fetch('/api/home/mfa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enable }),
+        });
+        const text = await res.text();
+        if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+        const state = JSON.parse(text);
+        renderMFA(state);
+        if (enable) {
+          const link = mfaPortalLink();
+          mfaState.innerHTML = t.mfaNext + (link
+            ? ' <a href="' + link + '" target="_blank" rel="noopener">' + t.mfaEnroll + '</a>'
+            : '');
+        }
+      } catch (_) {
+        mfaState.textContent = t.mfaError;
+      } finally {
+        mfaToggle.disabled = false;
+      }
+    }
 
     function statusLabel(status) {
       if (status === 'available') return t.available;
@@ -269,6 +378,7 @@
         const res = await fetch('/api/home', { cache: 'no-store', headers: { Accept: 'application/json' } });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
+        portalURL = data.portalUrl || '';
         user.textContent = data.user ? fill(t.signedIn, { user: data.user }) : '';
         // The directory (LLDAP) is where a user changes their own password.
         if (data.directoryUrl) {
@@ -278,6 +388,7 @@
           account.hidden = true;
         }
         render(data.apps || []);
+        loadMFA();
       } catch (err) {
         grid.replaceChildren();
         const box = document.createElement('p');

@@ -6,8 +6,10 @@ threat model and the open work.
 
 ## Before you invite anyone
 
-- [ ] **Register a TOTP device** for `admin` in the portal. The console is
-      behind Authelia; this is the second factor for the admin surface.
+- [ ] **Enable MFA** in **Access → Two-factor authentication** (Optional or
+      Required) and **register a TOTP device** for `admin` in the portal. The
+      console is behind Authelia; this is the second factor for the admin
+      surface. The default is off so an upgrade does not change login.
 - [ ] **Secure the directory UI.** `lldap.<zone>` is behind the portal, but the
       LLDAP admin login is a second password with no MFA of its own. Keep it in
       the password manager and do not reuse it.

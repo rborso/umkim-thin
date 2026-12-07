@@ -31,28 +31,67 @@ func AutheliaThemeValid(theme string) bool {
 	return false
 }
 
+// AutheliaMFAModes are the operator choices for the second factor.
+//
+//	off:      no TOTP enrolment and no challenge (the default).
+//	optional: TOTP is available; only the required group is challenged.
+//	required: every protected route and OIDC client needs a second factor.
+var AutheliaMFAModes = []string{"off", "optional", "required"}
+
+// DefaultAutheliaMFA keeps existing installs at one factor.
+const DefaultAutheliaMFA = "off"
+
+// NormalizeAutheliaMFA lowercases and trims a mode name.
+func NormalizeAutheliaMFA(mode string) string {
+	return strings.ToLower(strings.TrimSpace(mode))
+}
+
+// AutheliaMFAValid reports whether the console and chart accept the mode.
+func AutheliaMFAValid(mode string) bool {
+	mode = NormalizeAutheliaMFA(mode)
+	for _, m := range AutheliaMFAModes {
+		if mode == m {
+			return true
+		}
+	}
+	return false
+}
+
 type autheliaSettings struct {
 	Authelia struct {
 		Theme string `yaml:"theme"`
+		MFA   struct {
+			Mode string `yaml:"mode"`
+		} `yaml:"mfa"`
 	} `yaml:"authelia"`
+}
+
+// readAutheliaSettings reads the console-owned values layer. A missing file is
+// not an error: the chart defaults apply.
+func (in *Installer) readAutheliaSettings() (autheliaSettings, error) {
+	var s autheliaSettings
+	if in.cfg.IdentitySettings == "" {
+		return s, nil
+	}
+	raw, err := os.ReadFile(in.cfg.IdentitySettings)
+	if os.IsNotExist(err) {
+		return s, nil
+	}
+	if err != nil {
+		return s, fmt.Errorf("reading the Authelia settings: %w", err)
+	}
+	if err := yaml.Unmarshal(raw, &s); err != nil {
+		return s, fmt.Errorf("reading the Authelia settings: %w", err)
+	}
+	return s, nil
 }
 
 // AutheliaTheme reads the console-owned theme override. Missing or empty means
 // the chart default (dark).
 func (in *Installer) AutheliaTheme() (string, error) {
-	if in.cfg.IdentitySettings == "" {
-		return DefaultAutheliaTheme, nil
-	}
-	raw, err := os.ReadFile(in.cfg.IdentitySettings)
-	if os.IsNotExist(err) {
-		return DefaultAutheliaTheme, nil
-	}
+	s, err := in.readAutheliaSettings()
 	if err != nil {
-		return "", fmt.Errorf("reading the Authelia theme: %w", err)
-	}
-	var s autheliaSettings
-	if err := yaml.Unmarshal(raw, &s); err != nil {
-		return "", fmt.Errorf("reading the Authelia theme: %w", err)
+		return "", err
 	}
 	theme := NormalizeAutheliaTheme(s.Authelia.Theme)
 	if theme == "" {
@@ -64,20 +103,37 @@ func (in *Installer) AutheliaTheme() (string, error) {
 	return theme, nil
 }
 
-// SetAutheliaTheme persists the theme in the console-owned values file (not
+// AutheliaMFA reads the console-owned second-factor mode. Missing means off.
+func (in *Installer) AutheliaMFA() (string, error) {
+	s, err := in.readAutheliaSettings()
+	if err != nil {
+		return "", err
+	}
+	mode := NormalizeAutheliaMFA(s.Authelia.MFA.Mode)
+	if mode == "" {
+		return DefaultAutheliaMFA, nil
+	}
+	if !AutheliaMFAValid(mode) {
+		return "", fmt.Errorf("unknown Authelia MFA mode %q", mode)
+	}
+	return mode, nil
+}
+
+// writeAutheliaSettings persists the console-owned values file (not
 // identity-values.yml: the console seed overwrites that on every restart) and
 // rolls the identity release. All independent values layers are included so a
-// theme change cannot drop OIDC clients or the default certificate.
-func (in *Installer) SetAutheliaTheme(theme string) error {
-	theme = NormalizeAutheliaTheme(theme)
-	if !AutheliaThemeValid(theme) {
-		return fmt.Errorf("unknown Authelia theme %q (use dark, light, grey or auto)", theme)
-	}
+// change cannot drop OIDC clients or the default certificate. A failed roll is
+// rolled back on disk.
+func (in *Installer) writeAutheliaSettings(s autheliaSettings) error {
 	if in.cfg.IdentitySettings == "" {
 		return fmt.Errorf("identity settings path is not configured")
 	}
-	var s autheliaSettings
-	s.Authelia.Theme = theme
+	if s.Authelia.Theme == "" {
+		s.Authelia.Theme = DefaultAutheliaTheme
+	}
+	if s.Authelia.MFA.Mode == "" {
+		s.Authelia.MFA.Mode = DefaultAutheliaMFA
+	}
 	raw, err := yaml.Marshal(s)
 	if err != nil {
 		return err
@@ -106,6 +162,37 @@ func (in *Installer) SetAutheliaTheme(theme string) error {
 	return nil
 }
 
+// SetAutheliaTheme persists the theme and keeps any MFA choice in the same
+// file; the two settings share the layer.
+func (in *Installer) SetAutheliaTheme(theme string) error {
+	theme = NormalizeAutheliaTheme(theme)
+	if !AutheliaThemeValid(theme) {
+		return fmt.Errorf("unknown Authelia theme %q (use dark, light, grey or auto)", theme)
+	}
+	s, err := in.readAutheliaSettings()
+	if err != nil {
+		return err
+	}
+	s.Authelia.Theme = theme
+	return in.writeAutheliaSettings(s)
+}
+
+// SetAutheliaMFA persists the second-factor mode. Changing it rolls Authelia;
+// existing sessions stay valid, so enforcement applies to new authentications
+// (and to any request the new rules challenge).
+func (in *Installer) SetAutheliaMFA(mode string) error {
+	mode = NormalizeAutheliaMFA(mode)
+	if !AutheliaMFAValid(mode) {
+		return fmt.Errorf("unknown Authelia MFA mode %q (use off, optional or required)", mode)
+	}
+	s, err := in.readAutheliaSettings()
+	if err != nil {
+		return err
+	}
+	s.Authelia.MFA.Mode = mode
+	return in.writeAutheliaSettings(s)
+}
+
 // ReconcileIdentityOverlays reapplies console-owned identity values after an
 // installer/Ansible run. Those runs use identity-values.yml (installer-owned)
 // and cannot see the console PVC, so without this a theme, default certificate,
@@ -126,6 +213,9 @@ func (in *Installer) ReconcileIdentityOverlays() error {
 	}
 	if fileExists(in.cfg.IdentitySettings) {
 		if _, err := in.AutheliaTheme(); err != nil {
+			return err
+		}
+		if _, err := in.AutheliaMFA(); err != nil {
 			return err
 		}
 	}

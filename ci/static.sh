@@ -82,6 +82,30 @@ if ! printf '%s\n' "$identity_light" | grep -F 'theme: "light"' >/dev/null; then
   echo "identity chart ignored authelia.theme" >&2
   exit 1
 fi
+if printf '%s\n' "$identity_render" | grep -F 'totp:' >/dev/null; then
+  echo "identity chart enabled TOTP with the default off mode" >&2
+  exit 1
+fi
+identity_optional=$(helm template identity charts/identity -f "$identity_values" \
+  --set authelia.mfa.mode=optional \
+  --set-json 'authelia.accessRules=[{"domain":"app.example.com","groups":["tenant-a"]}]')
+printf '%s\n' "$identity_optional" | grep -F 'totp:' >/dev/null
+# The per-user rule must AND the tenant group, not OR it: a flat
+# group:mfa-required subject would let any MFA user past the tenant rule.
+printf '%s\n' "$identity_optional" | grep -A2 'group:mfa-required' | grep -F 'group:tenant-a' >/dev/null
+printf '%s\n' "$identity_optional" | grep -F 'policy: two_factor' >/dev/null
+printf '%s\n' "$identity_optional" | grep -F 'policy: one_factor' >/dev/null
+identity_required=$(helm template identity charts/identity -f "$identity_values" \
+  --set authelia.mfa.mode=required \
+  --set authelia.oidc.enabled=true --set authelia.oidc.hmacSecret=x \
+  --set authelia.oidc.issuerPrivateKey=x \
+  --set-json 'authelia.oidc.clients=[{"clientId":"app","clientSecret":"x","authorizationPolicy":"one_factor","redirectUris":["https://app.example.com/cb"]}]')
+printf '%s\n' "$identity_required" | grep -F 'authorization_policy: two_factor' >/dev/null
+if helm template identity charts/identity -f "$identity_values" \
+     --set authelia.mfa.mode=bogus >/dev/null 2>&1; then
+  echo "identity chart accepted an unknown MFA mode" >&2
+  exit 1
+fi
 echo "   ok"
 
 echo ">> account mail is an opt-in, isolated SMTP check"

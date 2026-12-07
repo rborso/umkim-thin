@@ -237,6 +237,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		IdentityCerts: cfg.IdentityCerts, IdentitySettings: cfg.IdentitySettings,
 	})
 	directory := identity.New(identity.ConfigFromEnv())
+	go reconcileMFAEnrollmentLoop(directory, installer)
 	storageSock := envOr("UMKIM_THIN_STORAGE_SOCKET", "/run/umkim-thin/storage.sock")
 	storageAPI := &storageAPI{socket: storageSock, http: unixHTTPClient(storageSock)}
 	// External NFS does not need the host agent: the console installs the
@@ -1421,6 +1422,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			"themes": append([]string(nil), app.AutheliaThemes...),
 		})
 	})
+	registerMFAConsoleAPI(mux, directory, installer, auth)
 	mux.HandleFunc("GET /api/people", peopleHandler(directory))
 	mux.HandleFunc("GET /api/invites", func(w http.ResponseWriter, r *http.Request) {
 		invites, err := directory.ListInvites()
@@ -1587,7 +1589,12 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = w.Write([]byte("ok\n"))
 		})
-		homeMux.HandleFunc("GET /api/home", homeAPIHandler(installer, cat.Entries, cfg.DirectoryURL))
+		portalURL := ""
+		if cfg.PortalHost != "" {
+			portalURL = "https://" + cfg.PortalHost
+		}
+		homeMux.HandleFunc("GET /api/home", homeAPIHandler(installer, cat.Entries, cfg.DirectoryURL, portalURL))
+		registerMFAHomeAPI(homeMux, directory, installer)
 		homeMux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/" {
 				http.NotFound(w, r)
@@ -1650,6 +1657,7 @@ type homeResponse struct {
 	// DirectoryURL is the LLDAP web UI, where the user changes their own
 	// password. Empty when the zone is unknown.
 	DirectoryURL string    `json:"directoryUrl,omitempty"`
+	PortalURL    string    `json:"portalUrl,omitempty"`
 	Apps         []homeApp `json:"apps"`
 }
 
@@ -1657,7 +1665,7 @@ type homeResponse struct {
 // expensive Helm/kubectl work runs in the background: the first successful
 // build is shared by all users, and a stale snapshot is served immediately
 // while the next one is refreshed.
-func homeAPIHandler(installer *app.Installer, entries func() []catalog.Entry, directoryURL string) http.HandlerFunc {
+func homeAPIHandler(installer *app.Installer, entries func() []catalog.Entry, directoryURL, portalURL string) http.HandlerFunc {
 	store := &homeStore{
 		build: func() []homeApp { return buildHomeApps(installer, entries()) },
 		ready: make(chan struct{}),
@@ -1685,6 +1693,7 @@ func homeAPIHandler(installer *app.Installer, entries func() []catalog.Entry, di
 		writeJSON(w, homeResponse{
 			User:         strings.TrimSpace(r.Header.Get("Remote-User")),
 			DirectoryURL: directoryURL,
+			PortalURL:    portalURL,
 			Apps:         apps,
 		})
 	}
@@ -1929,7 +1938,15 @@ func sameOrigin(r *http.Request) bool {
 // audit records who did a privileged thing. Never log values, only identities
 // and the action.
 func audit(r *http.Request, auth *consoleAuth, action, name, detail string) {
-	user, _ := auth.currentUser(r)
+	user := ""
+	if auth != nil {
+		user, _ = auth.currentUser(r)
+	}
+	if user == "" {
+		// The home listener has no console session; Authelia supplies the actor
+		// through the forward-auth header.
+		user = strings.TrimSpace(r.Header.Get("Remote-User"))
+	}
 	log.Printf("audit user=%q action=%s app=%q %s", user, action, name, detail)
 }
 

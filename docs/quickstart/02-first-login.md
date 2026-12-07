@@ -26,16 +26,24 @@ There are two layers, deliberately:
 
 ## Register a second factor
 
-Do this now, before you invite anyone.
+TOTP is **off by default**. Enable it in the console under **Access →
+Two-factor authentication**: **Optional** lets people choose, **Required**
+challenges everyone. In `optional`, do this now for `admin`, before you invite
+anyone:
 
-1. In the portal, open **Two-factor authentication** (or **Register device**).
-2. Choose **One-time password** (TOTP) and scan the QR code with an
+1. Enable **Optional** in the console.
+2. In the portal, open **Settings → Two-factor authentication**.
+3. Choose **One-time password** (TOTP) and scan the QR code with an
    authenticator app (Aegis, 1Password, Google Authenticator, …).
-3. Enter the six-digit code to confirm.
-4. Keep the recovery codes somewhere safe.
+4. Enter the six-digit code to confirm.
+5. Keep the recovery codes somewhere safe.
 
-Authelia's regulation layer already limits repeated failures. TOTP is the
-second layer; the console is behind it, so this protects the admin surface too.
+When you enrol, the console adds you to the `mfa-required` group, so the portal
+asks for the code from then on. Authelia's regulation layer already limits
+repeated failures. TOTP is the second layer; the console is behind it, so this
+protects the admin surface too. In `optional`, native clients that call the
+OIDC endpoint directly still use one factor; see
+[`../auth.md`](../auth.md#optional-totp-mfa).
 
 ## Open the console
 

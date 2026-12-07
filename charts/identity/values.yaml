@@ -74,6 +74,22 @@ authelia:
   # The console stores the operator's choice in identity-settings.yml; leaving
   # this unset keeps the dark default for existing values files.
   theme: dark
+  # Optional TOTP second factor. off: no TOTP enrolment and no challenge.
+  # optional: TOTP is offered; a user in requiredGroup is challenged. required:
+  # every protected route and every OIDC client requires a second factor.
+  # Off is the default, so a platform upgrade never changes login behaviour.
+  mfa:
+    mode: off
+    requiredGroup: mfa-required
+  # TOTP defaults are the most compatible: 6 digits, SHA1, 30-second period.
+  # The issuer shown in the authenticator app defaults to the cookie domain,
+  # which distinguishes the single-node and HA installations.
+  totp:
+    issuer: ""
+    algorithm: SHA1
+    digits: 6
+    period: 30
+    skew: 1
   # Required secrets. Generate them once per install and keep them out of git.
   sessionSecret: ""
   storageEncryptionKey: ""

@@ -369,8 +369,8 @@ try {
       <p class="sub" id="people-recovery-state" style="margin:.2rem 0 .8rem"></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Username</th><th>Name</th><th>Groups</th><th>Recovery email</th><th>Status</th></tr></thead>
-          <tbody id="people"><tr><td colspan="5" class="muted">loading…</td></tr></tbody>
+          <thead><tr><th>Username</th><th>Name</th><th>Groups</th><th>Recovery email</th><th>Status</th><th>MFA</th><th>Actions</th></tr></thead>
+          <tbody id="people"><tr><td colspan="7" class="muted">loading…</td></tr></tbody>
         </table>
       </div>
       <p class="hint"><strong>Verified</strong> means the user proved control of that address and a reset can be emailed there. <strong>Unverified</strong> means an address was entered but not confirmed; resets go nowhere until it is. Users enroll themselves at <code>/recover/enroll</code>.</p>
@@ -411,6 +411,22 @@ try {
         <span id="authelia-theme-status" class="muted" role="status" aria-live="polite"></span>
       </div>
       <p class="hint">Saving rolls the Authelia pod so it reads the new configuration. Existing portal sessions stay valid (they are stored in Valkey).</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Portal</span>
+          <h2>Two-factor authentication</h2>
+          <p class="sub">Off, optional (each person chooses for themselves), or required for everyone. The code is asked at the portal, once per session, before an app opens.</p>
+        </div>
+      </div>
+      <div class="schedule">
+        <label>Mode <select id="mfa-mode"></select></label>
+        <button type="button" id="mfa-mode-save" class="primary">Save</button>
+        <span id="mfa-mode-status" class="muted" role="status" aria-live="polite"></span>
+      </div>
+      <p class="hint" id="mfa-mode-hint"></p>
     </div>
 
     <div class="card">
@@ -3441,6 +3457,86 @@ async function saveIdentitySettings() {
   }
 }
 
+const MFA_MODE_LABELS = { off: 'Off', optional: 'Optional', required: 'Required' };
+const MFA_MODE_HINTS = {
+  off: 'No TOTP. Users cannot enroll, and no route is challenged.',
+  optional: 'Users enable it for themselves from the home page or the portal. Native clients that go straight to the OIDC endpoint still sign in with one factor.',
+  required: 'Every protected route and OIDC client needs a code. Existing one-factor sessions are not revoked when you enable this.',
+};
+
+let MFA_STATE = { mode: 'off', users: [] };
+let MFA_USERS = {};
+
+async function loadMFASettings() {
+  const select = document.getElementById('mfa-mode');
+  const status = document.getElementById('mfa-mode-status');
+  const hint = document.getElementById('mfa-mode-hint');
+  if (!select || !status) return MFA_STATE;
+  try {
+    const res = await fetch('/api/identity/mfa', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    MFA_STATE = data;
+    MFA_USERS = {};
+    for (const u of data.users || []) MFA_USERS[u.username] = u;
+    select.innerHTML = '';
+    for (const mode of data.modes || ['off', 'optional', 'required']) {
+      const option = document.createElement('option');
+      option.value = mode;
+      option.textContent = MFA_MODE_LABELS[mode] || mode;
+      select.appendChild(option);
+    }
+    select.value = data.mode || 'off';
+    status.textContent = 'Current: ' + (MFA_MODE_LABELS[data.mode] || data.mode || 'off');
+    if (data.probeError) status.textContent += ' · device state unavailable';
+    if (hint) hint.textContent = MFA_MODE_HINTS[data.mode] || '';
+    return data;
+  } catch (err) {
+    status.textContent = 'Not loaded: ' + String(err.message || err);
+    return MFA_STATE;
+  }
+}
+
+async function saveMFASettings() {
+  const select = document.getElementById('mfa-mode');
+  const status = document.getElementById('mfa-mode-status');
+  const btn = document.getElementById('mfa-mode-save');
+  if (!select || !status || !btn) return;
+  btn.disabled = true;
+  status.textContent = 'Applying… Authelia will restart.';
+  try {
+    const res = await fetch('/api/identity/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: select.value }),
+    });
+    if (!res.ok) throw new Error(await responseError(res));
+    status.textContent = 'Saved';
+    await loadMFASettings();
+    await loadPeople();
+  } catch (err) {
+    status.textContent = 'Not saved: ' + String(err.message || err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function userMFAAction(name, action) {
+  if (action === 'reset' && !confirm(`Reset the authenticator for ${name}? They will enroll again at the next login.`)) return;
+  const path = '/api/directory/users/' + encodeURIComponent(name) + '/mfa' + (action === 'reset' ? '/reset' : '');
+  const method = action === 'unrequire' ? 'DELETE' : 'POST';
+  try {
+    const res = await fetch(path, { method });
+    if (!res.ok) throw new Error(await responseError(res));
+    note(action === 'reset' ? `reset the authenticator for ${name}` : action === 'require' ? `requiring MFA for ${name}` : `stopped requiring MFA for ${name}`, 'ok');
+    await loadPeople();
+  } catch (err) {
+    note(String(err.message || err), 'err');
+  }
+}
+
+document.getElementById('mfa-mode-save')?.addEventListener('click', saveMFASettings);
+
 let emailTestInProgress = false;
 let emailConfigured = false;
 
@@ -3497,15 +3593,18 @@ async function loadPeople() {
   const state = document.getElementById('people-recovery-state');
   if (!tbody || !state) return;
   try {
-    const res = await fetch('/api/people');
-    if (!res.ok) throw new Error(await responseError(res));
-    const data = await res.json();
+    const [peopleRes, mfa] = await Promise.all([
+      fetch('/api/people', { cache: 'no-store' }),
+      loadMFASettings(),
+    ]);
+    if (!peopleRes.ok) throw new Error(await responseError(peopleRes));
+    const data = await peopleRes.json();
     state.textContent = data.recovery
       ? 'Password recovery is enabled on this platform.'
       : 'Password recovery is not installed; recovery columns show “disabled”.';
     tbody.innerHTML = '';
     if (!data.users || !data.users.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">no directory accounts</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">no directory accounts</td></tr>';
       return;
     }
     for (const u of data.users) {
@@ -3516,15 +3615,45 @@ async function loadPeople() {
         : status === 'unverified'
           ? '<span style="color:var(--warn, #c90)">Unverified</span>'
           : '<span class="muted">' + esc(RECOVERY_STATUS_LABELS[status] || status) + '</span>';
+      const m = MFA_USERS[u.username] || {};
+      const enforced = mfa.mode === 'required' || !!m.enforced;
+      let mfaCell;
+      if (mfa.mode === 'off') {
+        mfaCell = '<span class="muted">off</span>';
+      } else {
+        const label = mfa.mode === 'required' ? 'required (all)' : m.enforced ? 'required' : m.excluded ? 'opted out' : 'optional';
+        mfaCell = (enforced ? '<strong>' + label + '</strong>' : '<span class="muted">' + label + '</span>')
+          + (m.totp
+            ? '<br><span style="color:var(--ok, #3a3)">device enrolled</span>'
+            : '<br><span class="muted">no device</span>');
+      }
       tr.innerHTML = '<td><code>' + esc(u.username) + '</code></td>'
         + '<td>' + esc(u.displayName || '') + '</td>'
         + '<td>' + esc((u.groups || []).join(', ')) + '</td>'
         + '<td>' + (u.recoveryEmail ? '<code>' + esc(u.recoveryEmail) + '</code>' : '<span class="muted">—</span>') + '</td>'
-        + '<td>' + badge + '</td>';
+        + '<td>' + badge + '</td>'
+        + '<td>' + mfaCell + '</td>';
+      const actions = document.createElement('td');
+      if (mfa.mode === 'optional') {
+        const toggle = document.createElement('button');
+        toggle.textContent = m.enforced ? 'Stop requiring' : 'Require';
+        toggle.onclick = () => userMFAAction(u.username, m.enforced ? 'unrequire' : 'require');
+        actions.appendChild(toggle);
+      }
+      if (m.totp) {
+        const reset = document.createElement('button');
+        reset.textContent = 'Reset device';
+        reset.onclick = () => userMFAAction(u.username, 'reset');
+        actions.appendChild(reset);
+      }
+      if (!actions.childNodes.length) {
+        actions.innerHTML = '<span class="muted">—</span>';
+      }
+      tr.appendChild(actions);
       tbody.appendChild(tr);
     }
   } catch (err) {
-    tbody.innerHTML = '<tr><td colspan="5" class="muted">could not load: ' + esc(String(err.message || err)) + '</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">could not load: ' + esc(String(err.message || err)) + '</td></tr>';
     state.textContent = '';
   }
 }

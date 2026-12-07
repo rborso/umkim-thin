@@ -11,6 +11,61 @@
 Forward-auth alone never removes an app's login; the app must support OIDC or
 trust a proxy identity header.
 
+## Optional TOTP MFA
+
+MFA belongs to the Authelia session, not to an app. It is configured in **Access
+→ Two-factor authentication** with three modes:
+
+| Mode | What is challenged |
+|---|---|
+| `off` (default) | nothing; no TOTP enrolment |
+| `optional` | only members of the directory group `mfa-required` |
+| `required` | every protected route and every OIDC client |
+
+Users enrol at `https://auth.<zone>/settings/two-factor-authentication`. In
+`optional`, a person can opt in from the home page; the console adds them to
+`mfa-required`, and a reconcile loop catches enrolment done directly in the
+portal. An administrator can turn enforcement off for a person (the console
+records `mfa-excluded`, so the reconcile does not add them back) or reset a
+lost authenticator. Resetting the device leaves the membership alone, so the
+next login forces re-enrolment.
+
+Authelia reads directory groups at login, not on every request. An opt-in or
+opt-out therefore applies to the **next** session; the home page tells the user
+to sign out and back in. Existing one-factor sessions are not revoked when a
+mode changes.
+
+Where the code is asked:
+
+- **Browser:** at the portal, once per session, before any host whose exposure
+  is `authelia` (public paths such as share links and token endpoints are
+  exempt).
+- **OIDC apps:** a browser that already passed forward-auth reuses the
+  two-factor session; the client's `authorization_policy` does not downgrade it.
+- **Native/API clients:** a client that calls `/api/oidc/authorization`
+  directly (Immich's `app.immich://` flow, API-token apps) completes with one
+  factor under `optional`. Setting the client to `two_factor` requires the code
+  for **every** user of that client, not only `mfa-required` members. Native
+  API transport through the app host is also subject to forward-auth, which is
+  a pre-existing limitation; test the device before relying on it.
+- **App-level logins (LDAP/local):** Gitea/Jellyfin/Nextcloud passwords are not
+  TOTP; the route to them is what the portal protects.
+
+Operational notes:
+
+- `mfa-required` is the only directory group the console mutates through this
+  API; it is not a generic RBAC editor.
+- Enabling a mode does not revoke existing one-factor sessions; they remain
+  until expiry. Enforcement applies to new authentications and to any request
+  the new rules challenge.
+- TOTP secrets are encrypted with `authelia.storageEncryptionKey`. Preserve
+  that key across backup/restore, or enrolled devices cannot be verified.
+- `localadmin` (console breakglass) is not an Authelia user and stays outside
+  the portal, by design. The console's `/login` path also bypasses forward-auth;
+  the rest of the console is gated.
+- The identity chart refuses an unknown mode and a non-6/8-digit or non-SHA TOTP
+  setting at render time.
+
 ## Current matrix
 
 | App | App-level auth | Only an Authelia prompt? |

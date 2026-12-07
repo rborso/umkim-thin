@@ -40,6 +40,68 @@ func TestAutheliaThemeDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestAutheliaMFADefaultsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "identity-settings.yml")
+	in := New(Config{IdentitySettings: path})
+	mode, err := in.AutheliaMFA()
+	if err != nil || mode != DefaultAutheliaMFA {
+		t.Fatalf("missing mode = %q, %v; want off", mode, err)
+	}
+	for _, s := range []string{"OFF", " optional ", "required"} {
+		if !AutheliaMFAValid(s) {
+			t.Errorf("mode %q should be valid", s)
+		}
+	}
+	for _, s := range []string{"", "always", "two_factor"} {
+		if AutheliaMFAValid(s) {
+			t.Errorf("mode %q should be invalid", s)
+		}
+	}
+	if err := os.WriteFile(path, []byte("authelia:\n  mfa:\n    mode: required\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if mode, err := in.AutheliaMFA(); err != nil || mode != "required" {
+		t.Fatalf("required mode = %q, %v", mode, err)
+	}
+	if err := os.WriteFile(path, []byte("authelia:\n  mfa:\n    mode: always\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.AutheliaMFA(); err == nil || !strings.Contains(err.Error(), "unknown Authelia MFA mode") {
+		t.Fatalf("invalid mode error = %v", err)
+	}
+}
+
+func TestSetAutheliaMFAKeepsTheme(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "identity-settings.yml")
+	in := New(Config{
+		IdentitySettings: path,
+		IdentityValues:   "/nonexistent/identity-values.yml",
+		IdentityChart:    "/nonexistent/identity-chart",
+		Helm:             "/bin/true",
+	})
+	if err := in.SetAutheliaTheme("light"); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.SetAutheliaMFA("optional"); err != nil {
+		t.Fatal(err)
+	}
+	mode, err := in.AutheliaMFA()
+	if err != nil || mode != "optional" {
+		t.Fatalf("saved mode = %q, %v", mode, err)
+	}
+	theme, err := in.AutheliaTheme()
+	if err != nil || theme != "light" {
+		t.Fatalf("theme after MFA change = %q, %v; want light", theme, err)
+	}
+	if err := in.SetAutheliaMFA("always"); err == nil {
+		t.Fatal("an invalid mode was accepted")
+	}
+	if mode, _ := in.AutheliaMFA(); mode != "optional" {
+		t.Fatalf("an invalid Set changed the saved mode to %q", mode)
+	}
+}
+
 func TestSetAutheliaThemeWritesConsoleSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity-settings.yml")
 	in := New(Config{

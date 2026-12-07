@@ -27,6 +27,21 @@ render fails here rather than deploying a login nobody can trust.
 {{- $_ := required "authelia.oidc.hmacSecret is required when OIDC is enabled" .Values.authelia.oidc.hmacSecret -}}
 {{- $_ := required "authelia.oidc.issuerPrivateKey is required when OIDC is enabled" .Values.authelia.oidc.issuerPrivateKey -}}
 {{- end -}}
+{{- $mfa := .Values.authelia.mfa | default dict -}}
+{{- $mode := $mfa.mode | default "off" -}}
+{{- if not (has $mode (list "off" "optional" "required")) -}}
+{{- fail (printf "authelia.mfa.mode must be off, optional or required (got %q)" $mode) -}}
+{{- end -}}
+{{- if ne $mode "off" -}}
+{{- $_ := required "authelia.mfa.requiredGroup is required when MFA is enabled" ($mfa.requiredGroup | default "mfa-required") -}}
+{{- $totp := .Values.authelia.totp | default dict -}}
+{{- if not (has ($totp.algorithm | default "SHA1") (list "SHA1" "SHA256" "SHA512")) -}}
+{{- fail (printf "authelia.totp.algorithm must be SHA1, SHA256 or SHA512 (got %q)" $totp.algorithm) -}}
+{{- end -}}
+{{- if not (has (int ($totp.digits | default 6)) (list 6 8)) -}}
+{{- fail (printf "authelia.totp.digits must be 6 or 8 (got %v)" $totp.digits) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "identity.namespace" -}}
@@ -138,11 +153,25 @@ if (!token) { msg.className='msg err'; msg.textContent='This link is missing its
 {{- define "identity.autheliaConfig" -}}
 {{- $ldapPass := .Values.authelia.ldapPassword | default .Values.lldap.adminPassword -}}
 {{- $publicURL := .Values.authelia.publicURL | default (printf "https://%s" .Values.authelia.portalHost) -}}
+{{- $mfa := .Values.authelia.mfa | default dict -}}
+{{- $mode := $mfa.mode | default "off" -}}
+{{- $requiredGroup := $mfa.requiredGroup | default "mfa-required" -}}
 theme: {{ .Values.authelia.theme | default "dark" | quote }}
 # Some virtualized and freshly booted nodes have no reliable clock yet;
 # Authelia's startup clock check would crash the pod in that window.
 ntp:
   disable_startup_check: true
+{{- if ne $mode "off" }}
+# TOTP is available whenever a mode is set. In optional mode only the
+# mfa-required group is challenged; the subject rules below turn 2FA on.
+totp:
+  disable: false
+  issuer: {{ .Values.authelia.totp.issuer | default .Values.authelia.cookieDomain | quote }}
+  algorithm: {{ .Values.authelia.totp.algorithm | default "SHA1" | quote }}
+  digits: {{ int (.Values.authelia.totp.digits | default 6) }}
+  period: {{ int (.Values.authelia.totp.period | default 30) }}
+  skew: {{ int (.Values.authelia.totp.skew | default 1) }}
+{{- end }}
 server:
   address: 'tcp://0.0.0.0:{{ .Values.authelia.port }}'
 log:
@@ -179,7 +208,7 @@ identity_providers:
         client_name: {{ .clientName | default .clientId | quote }}
         client_secret: {{ .clientSecret | quote }}
         public: false
-        authorization_policy: {{ .authorizationPolicy | default "one_factor" }}
+        authorization_policy: {{ if eq $mode "required" }}two_factor{{ else }}{{ .authorizationPolicy | default "one_factor" }}{{ end }}
         require_pkce: {{ if hasKey . "requirePkce" }}{{ .requirePkce }}{{ else }}true{{ end }}
 {{- if or (not (hasKey . "requirePkce")) .requirePkce }}
         pkce_challenge_method: S256
@@ -217,12 +246,34 @@ access_control:
       policy: bypass
 {{- end }}
 {{- range .Values.authelia.accessRules }}
+{{- $ruleDomain := .domain }}
+{{- if eq $mode "optional" }}
+{{- /* Per-user enforcement must preserve the tenant restriction: a subject
+       list is OR, so "mfa-required OR tenant" would grant any MFA user access.
+       An inner list is AND, so emit one rule per tenant group. */}}
+{{- if .groups }}
+{{- range .groups }}
+    - domain: {{ $ruleDomain | quote }}
+      subject:
+        - - {{ printf "group:%s" $requiredGroup | quote }}
+          - {{ printf "group:%s" . | quote }}
+      policy: two_factor
+{{- end }}
+{{- else }}
     - domain: {{ .domain | quote }}
+      subject:
+        - - {{ printf "group:%s" $requiredGroup | quote }}
+      policy: two_factor
+{{- end }}
+{{- end }}
+    - domain: {{ .domain | quote }}
+{{- if .groups }}
       subject:
 {{- range .groups }}
         - {{ printf "group:%s" . | quote }}
 {{- end }}
-      policy: one_factor
+{{- end }}
+      policy: {{ if eq $mode "required" }}two_factor{{ else }}one_factor{{ end }}
     # Deny authenticated users who are not in the allowed groups; Authelia
     # skips a subject rule when it does not match, so an explicit deny must
     # precede the zone wildcard rules.
@@ -230,8 +281,14 @@ access_control:
       policy: deny
 {{- end }}
 {{- range .Values.authelia.accessDomains }}
+{{- if eq $mode "optional" }}
     - domain: {{ . | quote }}
-      policy: one_factor
+      subject:
+        - - {{ printf "group:%s" $requiredGroup | quote }}
+      policy: two_factor
+{{- end }}
+    - domain: {{ . | quote }}
+      policy: {{ if eq $mode "required" }}two_factor{{ else }}one_factor{{ end }}
 {{- end }}
 # Brute-force protection: five failures in two minutes ban the source for five
 # minutes. This is the regulation layer; MFA is a user enrolment decision.

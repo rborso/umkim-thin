@@ -62,7 +62,12 @@ page:
   missing gateway or an unset endpoint. Login page appearance sets Authelia's
   `theme` (`dark` default, `light`, `grey`, `auto`) in the console-owned
   `/data/identity-settings.yml` and rolls the identity release; sessions survive
-  in Valkey.
+  in Valkey. **Two-factor authentication** sets `off`/`optional`/`required`;
+  `optional` adds a person to the `mfa-required` directory group, which the
+  People table can toggle and whose lost device can be reset from the People
+  actions. Turning it off records `mfa-excluded`, so the portal-enrolment
+  reconcile does not re-add them. The home page offers the same opt-in to the
+  signed-in user; group changes take effect at the next login.
 - **Storage** — local-host disks/RAID/NFS exports and external NFS
   StorageClasses; see [`storage.md`](storage.md).
 - **Certificates** — manual TLS certificates and the default wildcard.
@@ -540,6 +545,11 @@ to poll; a long install or upgrade blocks the terminal instead.
 | POST | `/api/version/check` | run the release check now (same-origin, read-only) and return the same status |
 | GET | `/api/identity/settings` | Authelia login-page theme and the allowed themes |
 | PUT | `/api/identity/settings` | `{theme}` (`dark`, `light`, `grey`, `auto`); writes `identity-settings.yml`, rolls the identity release and audits `identity-theme` |
+| GET | `/api/identity/mfa` | MFA mode, `mfa-required` membership and enrolled-device state (the probe returns usernames only) |
+| POST | `/api/identity/mfa` | `{mode}` (`off`, `optional`, `required`); writes `identity-settings.yml`, rolls the identity release and audits `mfa-mode` |
+| POST/DELETE | `/api/directory/users/{name}/mfa` | add/remove `mfa-required`; audits `mfa-require`/`mfa-unrequire` |
+| POST | `/api/directory/users/{name}/mfa/reset` | delete the Authelia TOTP device; audits `mfa-reset` |
+| GET/POST | `/api/home/mfa` (home listener) | the signed-in user's opt-in state; `POST {enable}` audits `mfa-optin` |
 | GET | `/api/catalog/info` | current catalog source (`bundled`/`external`), catalog `VERSION`, revision and last load error |
 | POST | `/api/catalog/refresh` | re-read the external catalog directory; a bad refresh keeps the last good snapshot |
 | POST | `/api/catalog/upload` | multipart `catalog=<tar.gz>`; validates and atomically replaces the external catalog, then refreshes; no image rebuild |
