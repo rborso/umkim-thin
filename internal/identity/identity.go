@@ -225,6 +225,7 @@ func (d *Directory) Users() ([]User, error) {
 	var out struct {
 		Users []struct {
 			ID          string  `json:"id"`
+			UUID        string  `json:"uuid"`
 			Email       *string `json:"email"`
 			DisplayName *string `json:"displayName"`
 			Groups      []struct {
@@ -232,12 +233,14 @@ func (d *Directory) Users() ([]User, error) {
 			} `json:"groups"`
 		} `json:"users"`
 	}
-	if err := d.gql(base, token, `{users{id email displayName groups{displayName}}}`, nil, &out); err != nil {
+	if err := d.gql(base, token, `{users{id uuid email displayName groups{displayName}}}`, nil, &out); err != nil {
 		return nil, err
 	}
 	users := make([]User, 0, len(out.Users))
 	for _, u := range out.Users {
-		user := User{ID: u.ID, Username: u.ID}
+		// ID is the stable directory UUID: recovery records are keyed by it, and
+		// a username is not stable (delete + recreate gives a new UUID).
+		user := User{ID: u.UUID, Username: u.ID}
 		if u.Email != nil {
 			user.Email = *u.Email
 		}
