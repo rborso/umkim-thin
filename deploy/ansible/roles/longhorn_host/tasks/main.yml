@@ -23,6 +23,39 @@
     state: link
     force: true
 
+# Rocky kernels can backport NFS directory delegations even when their version
+# precedes Linux 6.19. Older Longhorn share-manager NFS-Ganesha versions reject
+# GET_DIR_DELEGATION with OP_ILLEGAL, which the client reports as EREMOTEIO.
+# Disable this client-wide feature only when the installed module supports it.
+- name: longhorn | inspect NFSv4 client parameters
+  ansible.builtin.command: modinfo -p nfsv4
+  register: longhorn_nfsv4_parameters
+  changed_when: false
+  failed_when: false
+
+- name: longhorn | disable NFS directory delegations on module load
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/umkim-thin-longhorn-nfs.conf
+    content: "options nfsv4 directory_delegations=N\n"
+    mode: '0644'
+  when:
+    - longhorn_nfsv4_parameters.rc == 0
+    - "'directory_delegations:' in longhorn_nfsv4_parameters.stdout"
+
+- name: longhorn | disable NFS directory delegations in the running kernel
+  ansible.builtin.shell: |
+    set -eu
+    p=/sys/module/nfsv4/parameters/directory_delegations
+    if [ -e "$p" ] && [ "$(cat "$p")" != N ]; then
+      printf N > "$p"
+      echo changed
+    fi
+  register: longhorn_nfsv4_runtime
+  changed_when: "'changed' in longhorn_nfsv4_runtime.stdout"
+  when:
+    - longhorn_nfsv4_parameters.rc == 0
+    - "'directory_delegations:' in longhorn_nfsv4_parameters.stdout"
+
 - name: longhorn | ensure the data directory exists
   ansible.builtin.file:
     path: "{{ longhorn_data_path }}"

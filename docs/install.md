@@ -694,6 +694,16 @@ reinstall or migrate them to switch.
   stays `Pending`, check `kubectl -n longhorn-system get nodes.longhorn.io` and
   the volume conditions; `ReplicaSchedulingFailure: insufficient storage` means
   the nominal scheduled capacity is exhausted, not that the app is broken.
+- **Longhorn RWX and directory delegations.** Some Rocky kernels backport NFS
+  directory delegations while older Longhorn share-manager NFS-Ganesha versions
+  reject the request with `Remote I/O error`, even when the volume is healthy.
+  The Ansible Longhorn host role disables the NFSv4 client's
+  `directory_delegations` parameter when the installed module exposes it,
+  both at runtime and in `/etc/modprobe.d/umkim-thin-longhorn-nfs.conf` for
+  subsequent module loads. This is a **node-wide NFS client setting**, not
+  limited to Longhorn. On kernels without that parameter the role leaves it
+  alone. Verify real reads and writes after deployment; Longhorn health alone
+  does not prove that the RWX NFS path works.
 - **WireGuard failover HA.** The gateway is a DaemonSet, so every node has a
   listener. Forward UDP 51820 to the VIP; kube-vip can move the VIP to another
   node without moving the workload. Existing sessions re-handshake.

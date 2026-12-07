@@ -1,7 +1,9 @@
 # Plan: replace a permanently lost HA server
 
-Status: **planned, not implemented or validated**. This document is not a
-recovery runbook. Do not execute membership or storage changes solely from it.
+Status: an experimental staged implementation passed non-primary and
+provisioning-primary [libvirt lab drills](ha-server-replacement.md). Recovery
+from an interrupted join still needs validation. This plan is not a recovery
+runbook.
 
 ## Goal and scope
 

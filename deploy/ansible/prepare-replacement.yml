@@ -1,0 +1,43 @@
+---
+# Host prerequisites only; never run the cluster-init role on a replacement.
+- name: Prepare a fresh replacement server
+  hosts: replacement
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Require an explicitly selected replacement host
+      ansible.builtin.assert:
+        that:
+          - groups.replacement | length == 1
+          - groups.server | length == 3
+          - ansible_hostname == replacement_name
+          - ansible_default_ipv4.address == replacement_ip
+          - longhorn_extra_disk is match('^/dev/[a-zA-Z0-9]+$')
+
+    - name: Install host prerequisites
+      ansible.builtin.include_role:
+        name: common
+
+    - name: Configure HA firewall policy
+      ansible.builtin.include_role:
+        name: firewall
+
+    - name: Recheck dedicated disk immediately before storage preparation
+      ansible.builtin.script:
+        cmd: >-
+          ../replacement_target_preflight.py
+          --host {{ replacement_name | quote }} --ip {{ replacement_ip | quote }}
+          --disk {{ longhorn_extra_disk | quote }} --expected-bytes {{ replacement_bytes }}
+          --require-fresh
+        executable: python3
+      changed_when: false
+
+    - name: Prepare checked Longhorn disk
+      ansible.builtin.include_role:
+        name: longhorn_host
+
+    - name: Confirm dedicated Longhorn mount
+      ansible.builtin.command: findmnt -rn -o SOURCE --mountpoint {{ longhorn_data_path | quote }}
+      register: replacement_mount
+      changed_when: false
+      failed_when: replacement_mount.rc != 0 or replacement_mount.stdout != longhorn_extra_disk

@@ -11,6 +11,8 @@ identity_values="ci/test-values/identity.yaml"
 console_args=(--set consoleHost=console.example.com)
 
 echo ">> gofmt"
+python3 -m unittest discover -s deploy -p 'test_*replace*.py'
+grep -q 'directory_delegations=N' deploy/ansible/roles/longhorn_host/tasks/main.yml
 unformatted=$(gofmt -l ./cmd ./internal)
 if [ -n "$unformatted" ]; then echo "unformatted: $unformatted" >&2; exit 1; fi
 
