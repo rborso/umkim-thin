@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,10 +67,27 @@ func loadConsoleMail(path string) (consoleMailDelivery, error) {
 }
 
 func sendAccountMailTest(ctx context.Context, sender accountmail.Sender, to string) error {
+	host := mailTestHost()
 	return sender.Send(ctx, to, accountmail.Message{
-		Subject: "umkim-thin SMTP test",
-		Body:    "This test verifies outbound mail. It does not enable account recovery.\r\n",
+		Subject: "umkim-thin SMTP test [" + host + "]",
+		Body:    "Installation host: " + host + "\r\n\r\nThis test verifies outbound mail. It does not enable account recovery.\r\n",
 	})
+}
+
+// Prefer the installation's stable, public hostname to the transient pod name.
+// The same helper also works for the standalone CLI, where HOME_HOST may be absent.
+func mailTestHost() string {
+	host := os.Getenv("UMKIM_THIN_HOME_HOST")
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	if host == "" || strings.IndexFunc(host, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '-')
+	}) >= 0 {
+		return "unknown"
+	}
+	return host
 }
 
 func registerAccountMail(mux *http.ServeMux, auth *consoleAuth, load func() (consoleMailDelivery, error)) {

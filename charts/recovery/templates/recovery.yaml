@@ -176,13 +176,15 @@ metadata:
   namespace: {{ .Values.namespace }}
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: {{ .Values.traefik.portalEntrypoint | default "websecure" }}
+{{- if .Values.traefik.portalTLS }}
     traefik.ingress.kubernetes.io/router.tls: "true"
+{{- end }}
     # Deliberately NO forward-auth middleware: a user who forgot the password
     # cannot pass the portal. Enrollment re-checks the current password and reset
     # requires a emailed single-use token, so the pages are safe unauthenticated.
 spec:
   ingressClassName: traefik
-{{- if .Values.traefik.portalTLS | default true }}
+{{- if .Values.traefik.portalTLS }}
   tls:
     - hosts:
         - {{ .Values.portalHost | quote }}

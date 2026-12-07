@@ -1,8 +1,9 @@
 # Password recovery: deployment and enablement
 
-Status: **implemented and verified on the `thin-0` test cluster on
-2026-12-07**; **not enabled on production `borso.app`**. The production cluster
-still uses manual LLDAP resets. Read the security model before enabling it.
+Status: single-node recovery is implemented and opt-in. An experimental
+single-active HA deployment and graceful node-loss drill are documented in
+[HA recovery](ha-password-recovery.md). It is not a generally validated HA
+service. Read the security model before enabling either deployment.
 
 Implementation: [`internal/recovery`](../internal/recovery) (state, policy,
 directory), [`internal/recoveryhttp`](../internal/recoveryhttp) (public pages),

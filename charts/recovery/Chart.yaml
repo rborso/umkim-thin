@@ -2,6 +2,6 @@ apiVersion: v2
 name: recovery
 description: Verified-email password recovery for the umkim-thin directory (opt-in)
 type: application
-version: 0.1.0
+version: 0.1.1
 annotations:
   artifacthub.io/license: Apache-2.0

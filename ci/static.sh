@@ -108,6 +108,19 @@ if grep -q 'router.middlewares' <<<"$recovery_render"; then
   echo "recovery pages must be reachable without the portal (no forward-auth)" >&2
   exit 1
 fi
+recovery_web=$(helm template recovery charts/recovery \
+  --set enabled=true --set image.ref=localhost/umkim-thin/recovery:test \
+  --set baseURL=https://auth.example.com/recover --set portalHost=auth.example.com \
+  --set traefik.portalEntrypoint=web --set traefik.portalTLS=false)
+if grep -q 'traefik.ingress.kubernetes.io/router.tls:' <<<"$recovery_web" ||
+   grep -q '^  tls:' <<<"$recovery_web"; then
+  echo "recovery ingress must not request TLS behind an external proxy" >&2
+  exit 1
+fi
+grep -q 'traefik.ingress.kubernetes.io/router.tls: "true"' <<<"$recovery_render" || {
+  echo "recovery ingress must retain TLS by default" >&2
+  exit 1
+}
 # The status port feeds the People page and must stay ClusterIP-only: no Ingress
 # may reference it, and the front's status listener must be bound to the pod.
 if ! grep -q 'name: status' <<<"$recovery_render"; then

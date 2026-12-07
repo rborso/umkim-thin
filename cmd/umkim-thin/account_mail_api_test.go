@@ -15,14 +15,32 @@ import (
 )
 
 type fakeAccountMailer struct {
-	calls int
-	to    string
+	calls   int
+	to      string
+	message accountmail.Message
 }
 
-func (f *fakeAccountMailer) Send(_ context.Context, to string, _ accountmail.Message) error {
+func (f *fakeAccountMailer) Send(_ context.Context, to string, message accountmail.Message) error {
 	f.calls++
 	f.to = to
+	f.message = message
 	return nil
+}
+
+func TestAccountMailIdentifiesInstallation(t *testing.T) {
+	t.Setenv("UMKIM_THIN_HOME_HOST", "home.single.example.org")
+	fake := &fakeAccountMailer{}
+	if err := sendAccountMailTest(context.Background(), fake, "reader@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fake.message.Subject, "home.single.example.org") ||
+		!strings.Contains(fake.message.Body, "home.single.example.org") {
+		t.Fatalf("message does not identify installation: %+v", fake.message)
+	}
+	t.Setenv("UMKIM_THIN_HOME_HOST", "bad\r\nBcc: other@example.org")
+	if got := mailTestHost(); got != "unknown" {
+		t.Fatalf("unsafe hostname = %q", got)
+	}
 }
 
 func TestLoadConsoleMail(t *testing.T) {
