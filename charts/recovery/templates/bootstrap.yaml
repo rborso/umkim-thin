@@ -1,0 +1,125 @@
+{{- if .Values.enabled }}
+{{- $readExisting := (lookup "v1" "Secret" .Values.namespace .Values.readSecret) }}
+{{- $writeExisting := (lookup "v1" "Secret" .Values.namespace .Values.writeSecret) }}
+{{- $readPW := randAlphaNum 32 }}
+{{- $writePW := randAlphaNum 32 }}
+{{- if and $readExisting (hasKey $readExisting.data "password") }}
+{{- $readPW = (index $readExisting.data "password" | b64dec) }}
+{{- end }}
+{{- if and $writeExisting (hasKey $writeExisting.data "password") }}
+{{- $writePW = (index $writeExisting.data "password" | b64dec) }}
+{{- end }}
+# The read-only and password-manager service accounts, plus the recovery
+# group. The Job reuses LLDAP's admin credential that already exists in the
+# identity namespace; the recovery workload itself never receives it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.readSecret }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace }}
+    # Adopt an operator-created Secret instead of failing on a manual test setup.
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  password: {{ $readPW | quote }}
+  username: "svc-recovery-read"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.writeSecret }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace }}
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  password: {{ $writePW | quote }}
+  username: "svc-recovery-write"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: recovery-bootstrap
+  namespace: {{ .Values.namespace }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 8
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: bootstrap
+          image: {{ .Values.image.ref | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              url="http://lldap.{{ .Values.identityNamespace }}.svc.cluster.local:17170"
+              for i in $(seq 1 40); do
+                wget -q -O /dev/null "${url}/health" 2>/dev/null && break
+                sleep 3
+              done
+              token=$(wget -q -O - --header='Content-Type: application/json' \
+                --post-data="{\"username\":\"admin\",\"password\":\"${LLDAP_ADMIN_PASSWORD}\"}" \
+                "${url}/auth/simple/login" \
+                | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+              [ -n "${token}" ] || { echo "LLDAP admin login failed"; exit 1; }
+              gql() { wget -q -O /dev/null --header="Authorization: Bearer ${token}" \
+                --header='Content-Type: application/json' --post-data="$1" "${url}/api/graphql" 2>/dev/null || true; }
+              if ! wget -q -O - --header="Authorization: Bearer ${token}" \
+                   --header='Content-Type: application/json' \
+                   --post-data='{"query":"{users{id}}"}' "${url}/api/graphql" 2>/dev/null | grep -q '"svc-recovery-write"'; then
+                gql '{"query":"mutation($u:CreateUserInput!){createUser(user:$u){id}}","variables":{"u":{"id":"svc-recovery-write","displayName":"recovery writer","email":"svc-recovery-write@example.invalid"}}}'
+              fi
+              if ! wget -q -O - --header="Authorization: Bearer ${token}" \
+                   --header='Content-Type: application/json' \
+                   --post-data='{"query":"{users{id}}"}' "${url}/api/graphql" 2>/dev/null | grep -q '"svc-recovery-read"'; then
+                gql '{"query":"mutation($u:CreateUserInput!){createUser(user:$u){id}}","variables":{"u":{"id":"svc-recovery-read","displayName":"recovery reader","email":"svc-recovery-read@example.invalid"}}}'
+              fi
+              gql '{"query":"mutation($g:String!){createGroup(name:$g){id}}","variables":{"g":"{{ .Values.recoveryGroup }}"}}'
+              groups=$(wget -q -O - --header="Authorization: Bearer ${token}" \
+                --header='Content-Type: application/json' \
+                --post-data='{"query":"{groups{id displayName}}"}' "${url}/api/graphql" 2>/dev/null || true)
+              for pair in "svc-recovery-read lldap_strict_readonly" "svc-recovery-write lldap_password_manager" "svc-recovery-write {{ .Values.recoveryGroup }}"; do
+                set -- $pair
+                gid=$(printf '%s' "$groups" | tr '{' '\n' | grep -F "\"displayName\":\"$2\"" | grep -o '"id":[0-9]*' | head -1 | grep -o '[0-9][0-9]*' || true)
+                [ -n "$gid" ] && gql "{\"query\":\"mutation(\$u:String!,\$g:Int!){addUserToGroup(userId:\$u,groupId:\$g){__typename}}\",\"variables\":{\"u\":\"$1\",\"g\":$gid}}"
+              done
+              LLDAP_USER_PASSWORD="${RECOVERY_READ_PASSWORD}" /usr/local/bin/lldap_set_password \
+                --base-url "${url}" --admin-username admin --admin-password "${LLDAP_ADMIN_PASSWORD}" \
+                --username svc-recovery-read
+              LLDAP_USER_PASSWORD="${RECOVERY_WRITE_PASSWORD}" /usr/local/bin/lldap_set_password \
+                --base-url "${url}" --admin-username admin --admin-password "${LLDAP_ADMIN_PASSWORD}" \
+                --username svc-recovery-write
+              echo "==> recovery service accounts ready"
+          env:
+            - name: LLDAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: lldap-credentials
+                  key: LLDAP_LDAP_USER_PASS
+            - name: RECOVERY_READ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.readSecret }}
+                  key: password
+            - name: RECOVERY_WRITE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.writeSecret }}
+                  key: password
+{{- end }}

@@ -1,0 +1,195 @@
+{{- if .Values.enabled }}
+{{- if not (hasPrefix "https://" .Values.baseURL) }}
+{{- fail "recovery.baseURL must be an https:// URL" }}
+{{- end }}
+{{- if not (hasSuffix .Values.path .Values.baseURL) }}
+{{- fail "recovery.baseURL must end in the configured path" }}
+{{- end }}
+{{- if not .Values.portalHost }}
+{{- fail "recovery.portalHost is required" }}
+{{- end }}
+{{- if not .Values.image.ref }}
+{{- fail "recovery.image.ref is required when enabled" }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: recovery-state
+  namespace: {{ .Values.namespace }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.state.size | quote }}
+  {{- with .Values.state.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recovery
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: recovery
+spec:
+  replicas: 1
+  # One pod owns the state volume and the shared Unix socket.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: recovery}
+  template:
+    metadata:
+      labels: {app: recovery}
+      annotations:
+        checksum/values: {{ .Values | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: writer
+          image: {{ .Values.image.ref | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          args:
+            - recovery-writer
+            - --socket
+            - /run/writer/writer.sock
+            - --state
+            - /data/recovery.json
+            - --lldap-url
+            - http://lldap.{{ .Values.identityNamespace }}.svc.cluster.local:17170
+            - --lldap-user
+            - svc-recovery-read
+            - --manager-user
+            - svc-recovery-write
+            - --helper
+            - /usr/local/bin/lldap_set_password
+            - --recovery-group
+            - {{ .Values.recoveryGroup | quote }}
+            - --admin-names
+            - {{ join "," .Values.adminNames | quote }}
+            - --service-names
+            - {{ join "," .Values.serviceNames | quote }}
+          env:
+            - name: LLDAP_READ_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.readSecret }}, key: password}}
+            - name: LLDAP_WRITE_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.writeSecret }}, key: password}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: state, mountPath: /data}
+            - {name: socket, mountPath: /run/writer}
+        - name: front
+          image: {{ .Values.image.ref | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          args:
+            - recovery-front
+            - --addr
+            - :8090
+            - --base-url
+            - {{ .Values.baseURL | quote }}
+            - --path
+            - {{ .Values.path | quote }}
+            - --lldap-url
+            - http://lldap.{{ .Values.identityNamespace }}.svc.cluster.local:17170
+            - --lldap-user
+            - svc-recovery-read
+            - --recovery-group
+            - {{ .Values.recoveryGroup | quote }}
+            - --admin-names
+            - {{ join "," .Values.adminNames | quote }}
+            - --service-names
+            - {{ join "," .Values.serviceNames | quote }}
+            - --state
+            - /data/recovery.json
+            - --smtp
+            - /run/umkim-thin-mail/smtp.json
+            - --writer-socket
+            - /run/writer/writer.sock
+          env:
+            - name: LLDAP_READ_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.readSecret }}, key: password}}
+          ports:
+            - {name: http, containerPort: 8090}
+          readinessProbe:
+            httpGet: {path: {{ printf "%s/reset" .Values.path | quote }}, port: http}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: state, mountPath: /data}
+            - {name: socket, mountPath: /run/writer}
+            - {name: smtp, mountPath: /run/umkim-thin-mail, readOnly: true}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: recovery-state}
+        - name: socket
+          emptyDir: {}
+        - name: smtp
+          secret:
+            secretName: {{ .Values.smtpSecretName | quote }}
+            optional: false
+            defaultMode: 0440
+            items:
+              - key: smtp.json
+                path: smtp.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recovery-front
+  namespace: {{ .Values.namespace }}
+spec:
+  selector: {app: recovery}
+  ports:
+    - {name: http, port: 8090, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: recovery-front
+  namespace: {{ .Values.namespace }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: {{ .Values.traefik.portalEntrypoint | default "websecure" }}
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    # Deliberately NO forward-auth middleware: a user who forgot the password
+    # cannot pass the portal. Enrollment re-checks the current password and reset
+    # requires a emailed single-use token, so the pages are safe unauthenticated.
+spec:
+  ingressClassName: traefik
+{{- if .Values.traefik.portalTLS | default true }}
+  tls:
+    - hosts:
+        - {{ .Values.portalHost | quote }}
+{{- end }}
+  rules:
+    - host: {{ .Values.portalHost | quote }}
+      http:
+        paths:
+          - path: {{ .Values.path | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: recovery-front
+                port:
+                  number: 8090
+{{- end }}

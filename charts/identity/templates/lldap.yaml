@@ -60,6 +60,9 @@ spec:
           env:
             - name: LLDAP_LDAP_BASE_DN
               value: {{ .Values.lldap.baseDN | quote }}
+            # LLDAP's profile email is not a verified recovery address.
+            - name: LLDAP_SMTP_OPTIONS__ENABLE_PASSWORD_RESET
+              value: "false"
           volumeMounts:
             - name: data
               mountPath: /data

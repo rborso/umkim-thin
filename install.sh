@@ -90,6 +90,8 @@ TRUSTED_MANAGEMENT_EXCLUDE_CIDRS="${TRUSTED_MANAGEMENT_EXCLUDE_CIDRS:-}"
 # trusted-management CIDRs; it is an install-time convenience, not a stored
 # setting (the resulting CIDRs are saved in config.env).
 TRUST_LAN="${TRUST_LAN:-}"
+# Opt-in verified-email password recovery. Off by default; sticky on upgrade.
+PASSWORD_RECOVERY="${UMKIM_THIN_PASSWORD_RECOVERY:-}"
 HELM=""
 # The directory base DN. This must stay stable for the life of a cluster: LLDAP's
 # entries and every app's bind search base are rooted at it, so changing it on an
@@ -164,6 +166,12 @@ Options:
                         Disable the LAN/management bypass (required when no
                         CIDR is configured, e.g. behind a NAT that rewrites
                         sources).
+  --enable-password-recovery
+                        Install opt-in verified-email password recovery. Needs
+                        the console SMTP Secret (docs/account-mail.md) and the
+                        recovery-writer image (docs/password-recovery.md).
+  --no-password-recovery
+                        Leave password recovery off (the default).
   --dry-run             Check and print the plan; make no changes.
   --render-only         Write the generated values to --out (no root, no changes).
   --out <dir>           Output directory for --render-only or --backup.
@@ -216,6 +224,8 @@ while [ $# -gt 0 ]; do
     --trusted-management-cidrs) TRUSTED_MANAGEMENT_CIDRS="${2:?--trusted-management-cidrs needs a value}"; TRUSTED_MANAGEMENT_ENABLED=true; TRUSTED_ACCESS_ENABLED=true; shift 2 ;;
     --trusted-management-cidrs=*) TRUSTED_MANAGEMENT_CIDRS="${1#*=}"; TRUSTED_MANAGEMENT_ENABLED=true; TRUSTED_ACCESS_ENABLED=true; shift ;;
     --no-trusted-management) TRUSTED_MANAGEMENT_ENABLED=false; shift ;;
+    --enable-password-recovery) PASSWORD_RECOVERY=true; shift ;;
+    --no-password-recovery) PASSWORD_RECOVERY=false; shift ;;
     --dry-run)         DRY_RUN=1; shift ;;
     --render-only)     RENDER_ONLY=1; shift ;;
     --version)         printf 'umkim-thin installer %s\n' "$VERSION"; exit 0 ;;
@@ -295,6 +305,14 @@ reuse_previous_values() {
     if [ -n "$got" ]; then
       BACKUP_NFS="$got"
       info "reusing NFS backup target $BACKUP_NFS from $cfg"
+    fi
+  fi
+
+  if [ -z "$PASSWORD_RECOVERY" ]; then
+    got=$(sed -n 's/^UMKIM_THIN_PASSWORD_RECOVERY=//p' "$cfg" | head -1)
+    if [ -n "$got" ]; then
+      PASSWORD_RECOVERY="$got"
+      info "reusing password recovery ($got) from $cfg"
     fi
   fi
 
@@ -979,6 +997,7 @@ UMKIM_THIN_BACKUP_ROOT_SHARED=false
 # for a newer umkim-thin). Cached and silent on failure; set false when the
 # console has no egress, e.g. an air-gapped install.
 UMKIM_THIN_UPDATE_CHECK=${UPDATE_CHECK:-true}
+UMKIM_THIN_PASSWORD_RECOVERY=$(recovery_bool)
 UMKIM_THIN_TRUSTED_ACCESS_ENABLED=${TRUSTED_ACCESS_ENABLED:-true}
 UMKIM_THIN_TRUSTED_MANAGEMENT_ENABLED=${TRUSTED_MANAGEMENT_ENABLED:-false}
 UMKIM_THIN_TRUSTED_MANAGEMENT_CIDRS=${TRUSTED_MANAGEMENT_CIDRS:-}
@@ -1125,8 +1144,37 @@ render_all() {
   generate_secrets
   write_identity_values
   write_console_values
+  write_recovery_values
   write_config_env
   write_traefik_config
+}
+
+# write_recovery_values renders the opt-in chart values.
+write_recovery_values() {
+  local enabled=false portal_entrypoint="websecure" portal_tls="true"
+  recovery_enabled && enabled=true
+  if external_proxy_enabled; then
+    portal_entrypoint="web"
+    portal_tls="false"
+  fi
+  cat > "$STATE_DIR/recovery-values.yml" <<EOF
+enabled: $enabled
+image:
+  ref: "localhost/umkim-thin/recovery:$VERSION"
+  pullPolicy: Never
+namespace: $IDENTITY_NAMESPACE
+identityNamespace: $IDENTITY_NAMESPACE
+baseURL: "https://auth.$ZONE/recover"
+portalHost: "auth.$ZONE"
+path: /recover
+recoveryGroup: recovery-users
+state:
+  storageClass: local-path
+traefik:
+  portalEntrypoint: $portal_entrypoint
+  portalTLS: $portal_tls
+EOF
+  chmod 600 "$STATE_DIR/recovery-values.yml"
 }
 
 package_charts() {
@@ -1176,7 +1224,7 @@ prune_mirror() {
   # so the mirror grew by one file per platform-chart bump and the seed crept
   # toward the 1 MiB ConfigMap limit. The current version is the one the
   # installer resolves below, so that is the one to keep.
-  for d in charts/identity charts/umkim-thin charts/wireguard-gateway; do
+  for d in charts/identity charts/umkim-thin charts/wireguard-gateway charts/recovery; do
     [ -f "$d/Chart.yaml" ] || continue
     printf '%s-%s.tgz\n' "$(basename "$d")" \
       "$(sed -n 's/^version:[[:space:]]*//p' "$d/Chart.yaml" | head -1)" >>"$list"
@@ -1243,6 +1291,13 @@ build_or_import_image() {
     --build-arg "UMKIM_THIN_GIT_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo novice)" \
     --build-arg "UMKIM_THIN_VERSION=$VERSION" \
     -t "$IMAGE" .
+  if recovery_enabled && [ -f images/recovery-writer/Dockerfile ]; then
+    log "building the password-recovery image"
+    run "$builder" build -t "localhost/umkim-thin/recovery:$VERSION" \
+      -f images/recovery-writer/Dockerfile .
+    run "$builder" save --format docker-archive "localhost/umkim-thin/recovery:$VERSION" \
+      | /usr/local/bin/k3s ctr images import -
+  fi
   log "importing $IMAGE into k3s"
   if [ "$DRY_RUN" -eq 1 ]; then
     info "+ $builder save $IMAGE | k3s ctr images import -"
@@ -1450,6 +1505,41 @@ prepare_backup_root() {
   install -d -o 65532 -g 65532 -m 0750 "$BACKUP_ROOT" || \
     die "could not create the backup root $BACKUP_ROOT (the console mounts it at /backups)"
   info "backup root: $BACKUP_ROOT"
+}
+
+recovery_bool() {
+  case "$(printf '%s' "${PASSWORD_RECOVERY:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes|on) printf 'true' ;;
+    *) printf 'false' ;;
+  esac
+}
+
+recovery_enabled() {
+  case "$(printf '%s' "${PASSWORD_RECOVERY:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes|on) return 0 ;;
+  esac
+  return 1
+}
+
+install_recovery() {
+  recovery_enabled || return 0
+  log "installing password recovery"
+  # The recovery chart mounts the SMTP Secret in the identity namespace.
+  if ! kubectl -n "$IDENTITY_NAMESPACE" get secret umkim-thin-smtp >/dev/null 2>&1; then
+    die "password recovery needs the SMTP Secret umkim-thin-smtp in $IDENTITY_NAMESPACE; create it first (docs/account-mail.md)"
+  fi
+  run "$HELM" upgrade --install recovery charts/recovery \
+    --namespace "$IDENTITY_NAMESPACE" \
+    --kubeconfig /etc/rancher/k3s/k3s.yaml \
+    --values "$STATE_DIR/recovery-values.yml" \
+    --wait --timeout 5m
+  # The image tag does not change on a rebuild, so Helm does not roll the pod.
+  # Force one so the newly imported image is actually in use (the same trap the
+  # console had: the release looks upgraded while the old process keeps running).
+  if [ "$DRY_RUN" -eq 0 ] && kubectl -n "$IDENTITY_NAMESPACE" get deploy recovery >/dev/null 2>&1; then
+    kubectl -n "$IDENTITY_NAMESPACE" rollout restart deploy/recovery >/dev/null
+    kubectl -n "$IDENTITY_NAMESPACE" rollout status deploy/recovery --timeout=300s >/dev/null
+  fi
 }
 
 install_console() {
@@ -1823,6 +1913,7 @@ main() {
   prepare_backup_root
   seed_console
   install_console
+  install_recovery
   print_summary
 }
 

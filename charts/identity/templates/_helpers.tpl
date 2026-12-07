@@ -151,6 +151,9 @@ identity_validation:
   reset_password:
     jwt_secret: {{ .Values.authelia.resetPasswordJWTSecret | quote }}
 authentication_backend:
+  # A directory profile email is not proof of mailbox ownership.
+  password_reset:
+    disable: true
   ldap:
     address: {{ .Values.lldap.externalUrl | default (printf "ldap://lldap.%s.svc.cluster.local:%v" (include "identity.namespace" .) .Values.lldap.ldapPort) | quote }}
     implementation: lldap

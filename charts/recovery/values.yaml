@@ -1,0 +1,52 @@
+# Opt-in verified-email password recovery.
+#
+# Default off: an install neither creates the recovery workload nor exposes a
+# route until the operator passes the enable flag. See
+# docs/password-recovery.md before turning it on.
+enabled: false
+
+image:
+  ref: ""
+  pullPolicy: IfNotPresent
+
+# Namespace that holds the front end, writer and their state.
+namespace: identity
+# Namespace that holds LLDAP (for Looking up accounts).
+identityNamespace: identity
+
+# Public URL of the recovery pages. Must be https:// and end in path.
+baseURL: ""
+# Portal host; the Ingress is attached to it.
+portalHost: ""
+path: /recover
+
+# Operator-managed eligibility group. Members of this group, and only them,
+# may enroll and reset. Admins and service identities are denied by policy.
+recoveryGroup: recovery-users
+
+# Extra identities denied even if accidentally placed in the group.
+adminNames: [admin, localadmin]
+serviceNames: [svc-bind, svc-recovery-read, svc-recovery-write]
+
+# Shared state file (single-writer). One node only: the store uses flock.
+state:
+  size: 1Gi
+  storageClass: ""
+
+# The SMTP settings Secret, produced by the operator (see account-mail.md).
+smtpSecretName: umkim-thin-smtp
+
+# Secret names holding the directory credentials.
+readSecret: recovery-read
+writeSecret: recovery-write
+
+# The manager credential is deliberately broad at the directory: LLDAP's
+# password-manager permission is directory-wide for non-admin accounts.
+# Keeping it in the writer container is the mitigation, not a per-account ACL.
+#
+# Directory accounts and Secrets are created by the operator, not by this
+# chart: see docs/password-recovery.md. The chart never holds the admin
+# credential.
+traefik:
+  portalEntrypoint: websecure
+  portalTLS: true
