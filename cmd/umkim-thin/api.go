@@ -138,6 +138,9 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	}
 
 	mux := http.NewServeMux()
+	registerAccountMail(mux, auth, func() (consoleMailDelivery, error) {
+		return loadConsoleMail(consoleMailConfigPath)
+	})
 
 	mux.HandleFunc("GET /api/catalog", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, cat.Entries())

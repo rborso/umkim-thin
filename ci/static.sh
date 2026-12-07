@@ -23,9 +23,19 @@ echo ">> helm lint"
 helm lint charts/identity -f "$identity_values" >/dev/null && echo "   ok charts/identity"
 helm lint charts/umkim-thin "${console_args[@]}" >/dev/null && echo "   ok charts/umkim-thin"
 helm lint charts/wireguard-gateway >/dev/null && echo "   ok charts/wireguard-gateway"
+helm lint charts/account-mail >/dev/null && echo "   ok charts/account-mail"
+helm lint charts/recovery >/dev/null && echo "   ok charts/recovery"
 
 echo ">> no Authelia secret in a ConfigMap"
 identity_render=$(helm template identity charts/identity -f "$identity_values")
+if ! grep -A3 '^    authentication_backend:$' <<<"$identity_render" | grep -Fx '        disable: true' >/dev/null; then
+  echo "Authelia native password reset must be disabled" >&2
+  exit 1
+fi
+if ! grep -A1 'name: LLDAP_SMTP_OPTIONS__ENABLE_PASSWORD_RESET' <<<"$identity_render" | grep -F 'value: "false"' >/dev/null; then
+  echo "LLDAP native password reset must be disabled" >&2
+  exit 1
+fi
 for v in ci-only-authelia-session ci-only-authelia-storage \
          ci-only-authelia-reset ci-only-lldap-admin; do
   if printf '%s\n' "$identity_render" |
@@ -59,6 +69,59 @@ if ! printf '%s\n' "$identity_light" | grep -F 'theme: "light"' >/dev/null; then
   echo "identity chart ignored authelia.theme" >&2
   exit 1
 fi
+echo "   ok"
+
+echo ">> account mail is an opt-in, isolated SMTP check"
+test -z "$(helm template account-mail charts/account-mail)"
+mail_args=(--set enabled=true --set image.ref=localhost/umkim-thin:test
+  --set smtp.address=submission://smtp.example.com:587 --set smtp.from=sender@example.com
+  --set testRecipient=operator@example.com)
+if helm template account-mail charts/account-mail "${mail_args[@]}" >/dev/null 2>&1; then
+  echo "account mail rendered without a Secret reference" >&2
+  exit 1
+fi
+mail_render=$(helm template account-mail charts/account-mail "${mail_args[@]}" \
+  --set smtp.existingSecret.name=account-mail-smtp)
+grep -F 'secretName: "account-mail-smtp"' <<<"$mail_render" >/dev/null
+grep -F 'automountServiceAccountToken: false' <<<"$mail_render" >/dev/null
+if grep -E '^kind: (Secret|Service|Ingress|IngressRoute|Role|ClusterRole)$' <<<"$mail_render" >/dev/null; then
+  echo "account mail created credentials, RBAC or a network endpoint" >&2
+  exit 1
+fi
+echo "   ok"
+
+echo ">> password recovery is inert unless enabled"
+test -z "$(helm template recovery charts/recovery)"
+recovery_render=$(helm template recovery charts/recovery \
+  --set enabled=true --set image.ref=localhost/umkim-thin/recovery:test \
+  --set baseURL=https://auth.example.com/recover --set portalHost=auth.example.com)
+grep -q 'name: recovery-front' <<<"$recovery_render"
+if grep -E '^kind: (ClusterRole|ClusterRoleBinding|ServiceAccount)$' <<<"$recovery_render" >/dev/null; then
+  echo "recovery chart created RBAC" >&2
+  exit 1
+fi
+if ! grep -q 'automountServiceAccountToken: false' <<<"$recovery_render"; then
+  echo "recovery chart must not mount a service account token" >&2
+  exit 1
+fi
+if grep -q 'router.middlewares' <<<"$recovery_render"; then
+  echo "recovery pages must be reachable without the portal (no forward-auth)" >&2
+  exit 1
+fi
+python3 -c '
+import sys, yaml
+docs=[d for d in yaml.safe_load_all(sys.stdin) if d]
+deploy=[d for d in docs if d["kind"]=="Deployment"][0]
+names=[c["name"] for c in deploy["spec"]["template"]["spec"]["containers"]]
+assert names==["writer","front"], names
+front=[c for c in deploy["spec"]["template"]["spec"]["containers"] if c["name"]=="front"][0]
+writer=[c for c in deploy["spec"]["template"]["spec"]["containers"] if c["name"]=="writer"][0]
+front_env={e["name"] for e in front["env"]}
+writer_env={e["name"] for e in writer["env"]}
+assert "LLDAP_WRITE_PASSWORD" not in front_env, front_env
+assert "LLDAP_WRITE_PASSWORD" in writer_env, writer_env
+assert not any(d["kind"]=="Service" and "writer" in d["metadata"]["name"] for d in docs)
+' <<<"$recovery_render" || { echo "recovery chart does not isolate the writer credential" >&2; exit 1; }
 echo "   ok"
 
 echo ">> identity portal TLS is driven by portalEntrypoint/portalTLS"
@@ -528,7 +591,7 @@ echo "   ok"
 
 echo ">> chart packaging"
 stage=$(mktemp -d)
-helm package charts/identity charts/umkim-thin charts/wireguard-gateway -d "$stage" >/dev/null
+helm package charts/identity charts/umkim-thin charts/wireguard-gateway charts/account-mail -d "$stage" >/dev/null
 for d in charts/apps/*; do
   [ -d "$d" ] || continue
   helm package "$d" -d "$stage" >/dev/null
@@ -545,6 +608,13 @@ for f in ci/*.sh deploy/provision.sh install.sh install-single.sh install-ha.sh 
 done
 echo "   ok"
 
+# Recovery unit and race tests already run above. The live end-to-end suite is
+# opt-in because it needs a cluster; it never runs in CI by default.
+if [ "${RECOVERY_E2E:-0}" = 1 ]; then
+  echo ">> recovery end-to-end (live cluster)"
+  ./ci/recovery-e2e.sh
+fi
+
 echo ">> license notices"
 cmp -s LICENSE images/servarr-bootstrap/LICENSE || {
   echo "images/servarr-bootstrap/LICENSE is out of sync with LICENSE" >&2; exit 1;
@@ -552,7 +622,7 @@ cmp -s LICENSE images/servarr-bootstrap/LICENSE || {
 cmp -s NOTICE images/servarr-bootstrap/NOTICE || {
   echo "images/servarr-bootstrap/NOTICE is out of sync with NOTICE" >&2; exit 1;
 }
-for c in charts/identity charts/umkim-thin charts/wireguard-gateway charts/apps/*; do
+for c in charts/identity charts/umkim-thin charts/wireguard-gateway charts/account-mail charts/apps/*; do
   [ -f "$c/Chart.yaml" ] || continue
   grep -q 'artifacthub.io/license: Apache-2.0' "$c/Chart.yaml" || {
     echo "$c/Chart.yaml does not declare its Apache-2.0 license" >&2; exit 1;

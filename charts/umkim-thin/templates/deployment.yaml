@@ -140,6 +140,7 @@ spec:
             periodSeconds: 20
           volumeMounts:
             - { name: config, mountPath: /etc/umkim-thin, readOnly: true }
+            - { name: account-mail, mountPath: /run/umkim-thin-mail, readOnly: true }
             - { name: state, mountPath: /data }
             - { name: tmp, mountPath: /tmp }
             {{- if .Values.storageSocket }}
@@ -198,6 +199,16 @@ spec:
         - name: config
           configMap:
             name: {{ .Values.configMapName }}
+        # Operator-owned, so an installer or Helm upgrade cannot replace it.
+        # Use a directory mount (not subPath) to pick up Secret rotations.
+        - name: account-mail
+          secret:
+            secretName: umkim-thin-smtp
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: smtp.json
+                path: smtp.json
         - name: seed
           secret:
             secretName: {{ .Values.seedSecretName }}

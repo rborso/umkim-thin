@@ -48,6 +48,9 @@ Usage:
   umkim-thin backup list|create|scope|verify|restore|prune  console state + app inventory
   umkim-thin cert add/list/default/remove  manage manual TLS certificates
   umkim-thin invite create|list|revoke|groups|redeem  invitations and directory groups
+  umkim-thin account-mail status|test  check authenticated SMTP delivery
+  umkim-thin recovery-front          public password-recovery pages (read-only directory)
+  umkim-thin recovery-writer         internal socket-only password writer
   umkim-thin wg client create <name>   create a WireGuard client config
   umkim-thin servarr settings|indexers|profiles  the media stack's settings
   umkim-thin ai settings|models        the AI stack's model, context and GPU choice
@@ -126,6 +129,18 @@ func main() {
 		}
 	case "invite":
 		if err := inviteCmd(args[1:]); err != nil {
+			fatal(err)
+		}
+	case "account-mail":
+		if err := accountMailCmd(args[1:]); err != nil {
+			fatal(err)
+		}
+	case "recovery-front":
+		if err := recoveryFrontCmd(args[1:]); err != nil {
+			fatal(err)
+		}
+	case "recovery-writer":
+		if err := recoveryWriterCmd(args[1:]); err != nil {
 			fatal(err)
 		}
 	case "wg":

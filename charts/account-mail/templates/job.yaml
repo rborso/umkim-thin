@@ -1,0 +1,72 @@
+{{- if .Values.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-smtp" .Release.Name | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: account-mail
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: account-mail
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: test
+          image: {{ required "image.ref is required for the SMTP check" .Values.image.ref | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          command: ["/usr/local/bin/umkim-thin"]
+          args: ["account-mail", "test", "--to", {{ required "testRecipient is required" .Values.testRecipient | quote }}]
+          env:
+            - name: UMKIM_THIN_SMTP_ADDRESS
+              value: {{ required "smtp.address is required" .Values.smtp.address | quote }}
+            - name: UMKIM_THIN_SMTP_FROM
+              value: {{ required "smtp.from is required" .Values.smtp.from | quote }}
+            - name: UMKIM_THIN_SMTP_USERNAME_FILE
+              value: /run/account-mail/username
+            - name: UMKIM_THIN_SMTP_PASSWORD_FILE
+              value: /run/account-mail/password
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: smtp-credentials
+              mountPath: /run/account-mail
+              readOnly: true
+      volumes:
+        - name: smtp-credentials
+          secret:
+            defaultMode: 0440
+            secretName: {{ required "smtp.existingSecret.name is required" .Values.smtp.existingSecret.name | quote }}
+            items:
+              - key: {{ required "smtp.existingSecret.usernameKey is required" .Values.smtp.existingSecret.usernameKey | quote }}
+                path: username
+              - key: {{ required "smtp.existingSecret.passwordKey is required" .Values.smtp.existingSecret.passwordKey | quote }}
+                path: password
+{{- end }}

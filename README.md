@@ -37,6 +37,9 @@ Known gaps, deliberately not hidden:
 - Gitea's OIDC source is configured, but new-user auto-registration still needs
   the admin auth-source API; the gated test uses LDAP/SSH.
 - General directory user management is not a console feature; invitations are.
+- Password recovery is manual by default. The console can [test outbound
+  SMTP](docs/account-mail.md), and an opt-in `--enable-password-recovery` installs
+  [verified-email recovery](docs/password-recovery.md). It is off unless enabled.
 - The app charts have bootstrap Jobs; only the media stack has the console-driven
   image build/setup flow (the others run their chart Job directly).
 
@@ -49,6 +52,7 @@ Known gaps, deliberately not hidden:
 | **Catalog** | Curated apps with pinned charts, values, auth mode, and a verification suite that has to pass before an entry is accepted. Today: Gitea, Immich, Nextcloud, Paperless, Mealie, the Servarr media stack, WireGuard, Actual Budget, and HomeBox. SparkyFitness is available as an optional source-available/non-commercial entry |
 | **Invitations** | Self-service onboarding: an operator issues a link, the invitee sets their own password |
 | **Directory UI** | `lldap.<zone>` behind the portal, for the occasional password reset or removal |
+| **Recovery** | Opt-in verified-email password reset. Off by default; see [password recovery](docs/password-recovery.md) |
 | **WireGuard** | Optional private access: per-client configs created self-service, so apps can stay off the public internet entirely |
 | **Home** | A read-only app launcher for household users: installed apps, live availability and links, without console access |
 | **Backups** | Daily archives of console state, seed and app inventory, plus a storage snapshot per app PVC; restore from the console |

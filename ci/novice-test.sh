@@ -65,11 +65,12 @@ else
 fi
 
 echo "== upgrade reuse =="
-# An existing install reuses its zone/email, so an upgrade is one flag.
+# An existing install reuses its zone/email, so an upgrade is one flag. This
+# fixture tests the upgrade plan, not the runner's RAM, disk or cluster access.
 reuse_state="$tmp/state"
 mkdir -p "$reuse_state"
 printf 'UMKIM_THIN_ZONE=example.com\nUMKIM_THIN_ACME_EMAIL=admin@example.com\n' >"$reuse_state/config.env"
-out=$(UMKIM_THIN_STATE_DIR="$reuse_state" ./install.sh --reuse-k3s --dry-run --skip-dns-check 2>&1) || fail "install.sh --reuse-k3s --dry-run failed: $out"
+out=$(UMKIM_THIN_STATE_DIR="$reuse_state" ./install.sh --reuse-k3s --dry-run --skip-preflight 2>&1) || fail "install.sh --reuse-k3s --dry-run failed: $out"
 printf '%s' "$out" | grep -q "reusing zone example.com" || fail "the zone was not reused"
 printf '%s' "$out" | grep -q "reusing email admin@example.com" || fail "the email was not reused"
 ok "reuses zone and email from the existing install"
@@ -86,7 +87,7 @@ $bin version --offline >/dev/null && ok "version --offline"
 $bin version --json --offline >/dev/null && ok "version --json"
 $bin config >/dev/null && ok "config"
 $bin config --json >/dev/null && ok "config --json"
-for sub in "app plan --help" "app storage --help" "app validate --help" "servarr settings --help" \
+for sub in "app plan --help" "app storage --help" "app validate --help" "account-mail --help" "servarr settings --help" \
            "servarr indexers --help" "servarr profiles --help" "invite --help" "status --help" \
            "version --help" "config --help"; do
   # shellcheck disable=SC2086
@@ -96,15 +97,31 @@ ok "new subcommands parse their flags"
 
 echo "== render-only =="
 ./install.sh --render-only --zone example.com --email admin@example.com --out "$tmp/render" >/dev/null
-for f in identity-values.yml console-values.yml config.env traefik-config.yaml; do
+for f in identity-values.yml console-values.yml recovery-values.yml config.env traefik-config.yaml; do
   [ -s "$tmp/render/$f" ] || fail "render-only did not write $f"
 done
+grep -qx 'enabled: false' "$tmp/render/recovery-values.yml" || fail "recovery must be off by default"
 ok "rendered all four files"
 
 # The rendered values must be usable by the charts, not just syntactically YAML.
 helm template identity charts/identity -f "$tmp/render/identity-values.yml" >/dev/null
 ok "identity values render"
-helm template console charts/umkim-thin -f "$tmp/render/console-values.yml" >/dev/null
+console_render=$(helm template console charts/umkim-thin -f "$tmp/render/console-values.yml")
+python3 -c '
+import sys, yaml
+docs = list(yaml.safe_load_all(sys.stdin))
+pod = next(d["spec"]["template"]["spec"] for d in docs
+           if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "umkim-thin-console")
+volumes = {v["name"]: v for v in pod["volumes"]}
+assert volumes["state"]["persistentVolumeClaim"]["claimName"] == "umkim-thin-state"
+secret = volumes["account-mail"]["secret"]
+assert secret["secretName"] == "umkim-thin-smtp" and secret["optional"] is True
+assert not any(d and d["kind"] == "Secret" and d["metadata"]["name"] == "umkim-thin-smtp" for d in docs)
+mount = next(m for c in pod["containers"] if c["name"] == "console"
+             for m in c["volumeMounts"] if m["name"] == "account-mail")
+assert mount["readOnly"] and "subPath" not in mount
+assert all(m["name"] != "account-mail" for c in pod["initContainers"] for m in c["volumeMounts"])
+' <<<"$console_render" || fail "the console requires or owns the SMTP Secret, or uses a different state PVC"
 ok "console values render"
 python3 - "$tmp/render/traefik-config.yaml" <<'PY'
 import sys, yaml

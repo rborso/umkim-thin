@@ -255,6 +255,7 @@ try {
   <button class="tab" id="tab-overview-label" data-tab="overview" role="tab" aria-selected="true" aria-controls="tab-overview">Overview</button>
   <button class="tab" id="tab-catalog-label" data-tab="catalog" role="tab" aria-selected="false" aria-controls="tab-catalog">Catalog</button>
   <button class="tab" id="tab-access-label" data-tab="access" role="tab" aria-selected="false" aria-controls="tab-access">Access</button>
+  <button class="tab" id="tab-email-label" data-tab="email" role="tab" aria-selected="false" aria-controls="tab-email">Email</button>
   <button class="tab" id="tab-storage-label" data-tab="storage" role="tab" aria-selected="false" aria-controls="tab-storage">Storage</button>
   <button class="tab" id="tab-certificates-label" data-tab="certificates" role="tab" aria-selected="false" aria-controls="tab-certificates">Certificates</button>
   <button class="tab" id="tab-backups-label" data-tab="backups" role="tab" aria-selected="false" aria-controls="tab-backups">Backups</button>
@@ -382,7 +383,7 @@ try {
         <div>
           <span class="eyebrow">Portal</span>
           <h2>Login page appearance</h2>
-          <p class="sub">The theme for Authelia's sign-in, password-reset and consent pages. Dark is the default.</p>
+          <p class="sub">The theme for Authelia's sign-in and consent pages. Dark is the default.</p>
         </div>
       </div>
       <div class="schedule">
@@ -416,6 +417,25 @@ try {
           <thead><tr><th>Name</th><th>Address</th><th>Public key</th><th></th></tr></thead>
           <tbody id="wg-list"><tr><td colspan="4" class="muted">loading…</td></tr></tbody>
         </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-email" class="tab-panel" role="tabpanel" aria-labelledby="tab-email-label" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Optional delivery</span>
+          <h2>Outgoing email</h2>
+          <p class="sub">Test an SMTP provider from the platform. This does not enable password recovery or configure application mail.</p>
+        </div>
+      </div>
+      <p class="hint">Configure the <code>umkim-thin-smtp</code> Kubernetes Secret as described in the release's SMTP setup guide. The console never displays its credentials.</p>
+      <p id="email-config-state" class="muted" role="status">Not loaded</p>
+      <div class="row">
+        <button type="button" class="primary" id="email-test" disabled>Send test email</button>
+        <button type="button" id="email-refresh">Refresh</button>
+        <span id="email-test-result" class="muted" role="status" aria-live="polite"></span>
       </div>
     </div>
   </section>
@@ -847,7 +867,7 @@ if (themeToggle) {
 const CFG = { zone: '', portalHost: '', configClass: 'local-path', mediaClass: 'umkim-thin-nfs', mediaAccessMode: 'ReadWriteMany', storageClasses: [], storageClassInfo: [] };
 const ENTRIES = {};
 
-const TAB_NAMES = ['overview', 'catalog', 'access', 'storage', 'certificates', 'backups'];
+const TAB_NAMES = ['overview', 'catalog', 'access', 'email', 'storage', 'certificates', 'backups'];
 
 function activateTab(name, updateHash = true) {
   if (!TAB_NAMES.includes(name)) name = 'overview';
@@ -864,6 +884,7 @@ function activateTab(name, updateHash = true) {
   }
   if (name === 'backups') loadBackupScope();
   if (name === 'access') loadIdentitySettings();
+  if (name === 'email') loadEmailStatus();
 }
 
 document.querySelectorAll('.tab').forEach(button => {
@@ -3401,6 +3422,50 @@ async function saveIdentitySettings() {
   }
 }
 
+let emailTestInProgress = false;
+let emailConfigured = false;
+
+async function loadEmailStatus() {
+  const status = document.getElementById('email-config-state');
+  const test = document.getElementById('email-test');
+  emailConfigured = false;
+  test.disabled = true;
+  try {
+    const res = await fetch('/api/email');
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    emailConfigured = data.state === 'configured';
+    if (emailConfigured) {
+      status.textContent = `From ${data.from} · test recipient ${data.testRecipient}`;
+    } else {
+      status.textContent = data.message || 'SMTP is not configured.';
+    }
+  } catch (err) {
+    status.textContent = 'Could not load SMTP status: ' + String(err.message || err);
+  } finally {
+    test.disabled = !emailConfigured || emailTestInProgress;
+  }
+}
+
+async function testEmail() {
+  if (!emailConfigured || emailTestInProgress) return;
+  const test = document.getElementById('email-test');
+  const status = document.getElementById('email-test-result');
+  emailTestInProgress = true;
+  test.disabled = true;
+  status.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/email/test', { method: 'POST' });
+    if (!res.ok) throw new Error(await responseError(res));
+    status.textContent = 'SMTP accepted the message. Check the recipient’s inbox or spam folder.';
+  } catch (err) {
+    status.textContent = 'Test failed: ' + String(err.message || err);
+  } finally {
+    emailTestInProgress = false;
+    await loadEmailStatus();
+  }
+}
+
 async function loadWg() {
   const rows = document.getElementById('wg-list');
   try {
@@ -3881,6 +3946,8 @@ document.getElementById('catalog-refresh').onclick = refreshCatalog;
 document.getElementById('catalog-upload').onclick = () => document.getElementById('catalog-upload-file').click();
 document.getElementById('catalog-upload-file').onchange = uploadCatalog;
 document.getElementById('authelia-theme-save').onclick = saveIdentitySettings;
+document.getElementById('email-test').onclick = testEmail;
+document.getElementById('email-refresh').onclick = loadEmailStatus;
 document.getElementById('backup-auto').onchange = () => {
   document.getElementById('backup-interval').disabled = !document.getElementById('backup-auto').checked;
 };

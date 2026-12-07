@@ -1,0 +1,15 @@
+# A standalone one-shot check. It is not installed with the platform and has
+# no HTTP routes or access to the console or the directory.
+enabled: false
+image:
+  ref: ""
+  pullPolicy: IfNotPresent
+nodeSelector: {}
+smtp:
+  address: ""
+  from: ""
+  existingSecret:
+    name: ""
+    usernameKey: username
+    passwordKey: password
+testRecipient: ""

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: account-mail
+description: Isolated, operator-only SMTP delivery check for umkim-thin
+type: application
+version: 0.1.0
+annotations:
+  artifacthub.io/license: Apache-2.0
