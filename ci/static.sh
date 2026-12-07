@@ -108,6 +108,16 @@ if grep -q 'router.middlewares' <<<"$recovery_render"; then
   echo "recovery pages must be reachable without the portal (no forward-auth)" >&2
   exit 1
 fi
+# The status port feeds the People page and must stay ClusterIP-only: no Ingress
+# may reference it, and the front's status listener must be bound to the pod.
+if ! grep -q 'name: status' <<<"$recovery_render"; then
+  echo "recovery chart exposes no internal status port" >&2
+  exit 1
+fi
+if ! grep -q 'recoveryStatusURL' charts/umkim-thin/templates/deployment.yaml; then
+  echo "console does not read the recovery status URL" >&2
+  exit 1
+fi
 python3 -c '
 import sys, yaml
 docs=[d for d in yaml.safe_load_all(sys.stdin) if d]

@@ -119,11 +119,16 @@ spec:
             - /run/umkim-thin-mail/smtp.json
             - --writer-socket
             - /run/writer/writer.sock
+            - --status-addr
+            - 0.0.0.0:8091
           env:
             - name: LLDAP_READ_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ .Values.readSecret }}, key: password}}
           ports:
             - {name: http, containerPort: 8090}
+            # Internal-only status port. It is published as a ClusterIP port
+            # below and deliberately has no Ingress.
+            - {name: status, containerPort: 8091}
           readinessProbe:
             httpGet: {path: {{ printf "%s/reset" .Values.path | quote }}, port: http}
             initialDelaySeconds: 3
@@ -162,6 +167,7 @@ spec:
   selector: {app: recovery}
   ports:
     - {name: http, port: 8090, targetPort: http}
+    - {name: status, port: 8091, targetPort: status}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

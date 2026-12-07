@@ -203,6 +203,57 @@ func (d *Directory) Groups() ([]string, error) {
 	return names, nil
 }
 
+// User is one directory account for the operator-facing People page. Email is
+// the profile address (not a verified recovery address); RecoveryEmail/Verified
+// come from the recovery service.
+type User struct {
+	ID            string   `json:"id"`
+	Username      string   `json:"username"`
+	DisplayName   string   `json:"displayName,omitempty"`
+	Email         string   `json:"email,omitempty"`
+	Groups        []string `json:"groups,omitempty"`
+	RecoveryEmail string   `json:"recoveryEmail,omitempty"`
+	Verified      bool     `json:"verified"`
+}
+
+// Users lists directory accounts. It is read-only and used by the console.
+func (d *Directory) Users() ([]User, error) {
+	base, token, err := d.auth()
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Users []struct {
+			ID          string  `json:"id"`
+			Email       *string `json:"email"`
+			DisplayName *string `json:"displayName"`
+			Groups      []struct {
+				Name string `json:"displayName"`
+			} `json:"groups"`
+		} `json:"users"`
+	}
+	if err := d.gql(base, token, `{users{id email displayName groups{displayName}}}`, nil, &out); err != nil {
+		return nil, err
+	}
+	users := make([]User, 0, len(out.Users))
+	for _, u := range out.Users {
+		user := User{ID: u.ID, Username: u.ID}
+		if u.Email != nil {
+			user.Email = *u.Email
+		}
+		if u.DisplayName != nil {
+			user.DisplayName = *u.DisplayName
+		}
+		for _, g := range u.Groups {
+			user.Groups = append(user.Groups, g.Name)
+		}
+		sort.Strings(user.Groups)
+		users = append(users, user)
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	return users, nil
+}
+
 // Redeem creates the account behind an invitation. It refuses a username that
 // already exists rather than taking the account over, and never resets an
 // existing password.

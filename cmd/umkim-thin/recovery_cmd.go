@@ -46,6 +46,7 @@ func recoveryFrontCmd(args []string) error {
 	sinkDir := fs.String("sink", "", "TEST ONLY: write messages to this directory instead of sending")
 	allowHTTP := fs.Bool("allow-http", false, "TEST ONLY: allow a loopback http:// base URL")
 	socket := fs.String("writer-socket", "/run/umkim-thin-recovery/writer.sock", "internal writer socket")
+	statusAddrFlag := fs.String("status-addr", "127.0.0.1:8091", "internal-only status listen address (no Ingress)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -84,7 +85,14 @@ func recoveryFrontCmd(args []string) error {
 	}
 	mux := http.NewServeMux()
 	h.Register(mux)
+	// The status endpoint is served on a separate, internal-only listener. The
+	// chart exposes it as a ClusterIP port with no Ingress, so it is reachable
+	// only by the console pod in-cluster.
+	statusMux := http.NewServeMux()
+	recoveryhttp.RegisterStatus(statusMux, store)
+	statusAddr := *statusAddrFlag
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	statusSrv := &http.Server{Addr: statusAddr, Handler: statusMux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -92,6 +100,12 @@ func recoveryFrontCmd(args []string) error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
+		_ = statusSrv.Shutdown(shutdown)
+	}()
+	go func() {
+		if err := statusSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("recovery status listener stopped: %v\n", err)
+		}
 	}()
 	fmt.Printf("recovery front listening on %s (%s)\n", *addr, *urlPath)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

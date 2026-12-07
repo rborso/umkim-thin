@@ -97,6 +97,9 @@ spec:
             - { name: UMKIM_THIN_HOME_HOST, value: {{ include "umkim-thin.homeHost" . | quote }} }
             - { name: UMKIM_THIN_HA, value: {{ .Values.ha | default false | quote }} }
             - { name: UMKIM_THIN_BACKUP_ROOT_SHARED, value: {{ if or .Values.backupRoot.nfs .Values.backupRoot.pvc }}"true"{{ else }}"false"{{ end }} }
+            # Operator-facing People page: points at the recovery pod's
+            # internal-only status port. Empty means "recovery not installed".
+            - { name: UMKIM_THIN_RECOVERY_STATUS_URL, value: {{ .Values.recoveryStatusURL | default "" | quote }} }
           command: ["/bin/sh", "-c"]
           args:
             - |

@@ -1421,6 +1421,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			"themes": append([]string(nil), app.AutheliaThemes...),
 		})
 	})
+	mux.HandleFunc("GET /api/people", peopleHandler(directory))
 	mux.HandleFunc("GET /api/invites", func(w http.ResponseWriter, r *http.Request) {
 		invites, err := directory.ListInvites()
 		if err != nil {

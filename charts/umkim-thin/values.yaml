@@ -72,5 +72,9 @@ persistence:
   storageClass: ""
   size: 2Gi
 configMapName: umkim-thin-config
+
+# The recovery pod's internal-only status URL, used by the People page. Empty
+# when password recovery is not installed; the console then reports it disabled.
+recoveryStatusURL: ""
 seedSecretName: umkim-thin-secrets
 mirrorConfigMap: umkim-thin-mirror

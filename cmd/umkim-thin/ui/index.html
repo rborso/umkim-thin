@@ -360,6 +360,25 @@ try {
     <div class="card">
       <div class="card-head">
         <div>
+          <span class="eyebrow">Directory</span>
+          <h2>People</h2>
+          <p class="sub">Every directory account and whether it has a verified password-recovery email.</p>
+        </div>
+        <button type="button" id="people-refresh">Refresh</button>
+      </div>
+      <p class="sub" id="people-recovery-state" style="margin:.2rem 0 .8rem"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Username</th><th>Name</th><th>Groups</th><th>Recovery email</th><th>Status</th></tr></thead>
+          <tbody id="people"><tr><td colspan="5" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint"><strong>Verified</strong> means the user proved control of that address and a reset can be emailed there. <strong>Unverified</strong> means an address was entered but not confirmed; resets go nowhere until it is. Users enroll themselves at <code>/recover/enroll</code>.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
           <span class="eyebrow">People</span>
           <h2>Invitations</h2>
           <p class="sub">Create a single-use link for a new directory account. The invitee chooses their own password.</p>
@@ -883,7 +902,7 @@ function activateTab(name, updateHash = true) {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   }
   if (name === 'backups') loadBackupScope();
-  if (name === 'access') loadIdentitySettings();
+  if (name === 'access') { loadIdentitySettings(); loadPeople(); }
   if (name === 'email') loadEmailStatus();
 }
 
@@ -3466,6 +3485,50 @@ async function testEmail() {
   }
 }
 
+const RECOVERY_STATUS_LABELS = {
+  verified: 'Verified',
+  unverified: 'Unverified',
+  none: 'No recovery email',
+  disabled: 'Recovery disabled',
+};
+
+async function loadPeople() {
+  const tbody = document.getElementById('people');
+  const state = document.getElementById('people-recovery-state');
+  if (!tbody || !state) return;
+  try {
+    const res = await fetch('/api/people');
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    state.textContent = data.recovery
+      ? 'Password recovery is enabled on this platform.'
+      : 'Password recovery is not installed; recovery columns show “disabled”.';
+    tbody.innerHTML = '';
+    if (!data.users || !data.users.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">no directory accounts</td></tr>';
+      return;
+    }
+    for (const u of data.users) {
+      const tr = document.createElement('tr');
+      const status = u.recoveryStatus || 'none';
+      const badge = status === 'verified'
+        ? '<span style="color:var(--ok, #3a3)">Verified</span>'
+        : status === 'unverified'
+          ? '<span style="color:var(--warn, #c90)">Unverified</span>'
+          : '<span class="muted">' + esc(RECOVERY_STATUS_LABELS[status] || status) + '</span>';
+      tr.innerHTML = '<td><code>' + esc(u.username) + '</code></td>'
+        + '<td>' + esc(u.displayName || '') + '</td>'
+        + '<td>' + esc((u.groups || []).join(', ')) + '</td>'
+        + '<td>' + (u.recoveryEmail ? '<code>' + esc(u.recoveryEmail) + '</code>' : '<span class="muted">—</span>') + '</td>'
+        + '<td>' + badge + '</td>';
+      tbody.appendChild(tr);
+    }
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">could not load: ' + esc(String(err.message || err)) + '</td></tr>';
+    state.textContent = '';
+  }
+}
+
 async function loadWg() {
   const rows = document.getElementById('wg-list');
   try {
@@ -3947,6 +4010,7 @@ document.getElementById('catalog-upload').onclick = () => document.getElementByI
 document.getElementById('catalog-upload-file').onchange = uploadCatalog;
 document.getElementById('authelia-theme-save').onclick = saveIdentitySettings;
 document.getElementById('email-test').onclick = testEmail;
+document.getElementById('people-refresh').onclick = loadPeople;
 document.getElementById('email-refresh').onclick = loadEmailStatus;
 document.getElementById('backup-auto').onchange = () => {
   document.getElementById('backup-interval').disabled = !document.getElementById('backup-auto').checked;
