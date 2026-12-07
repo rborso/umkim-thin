@@ -11,6 +11,17 @@ spec:
         # added as an externalIP so the HA address serves the standard ports too
         # (the explicit nodePorts remain for routers that DNAT to them).
         type: LoadBalancer
+{% set policy = traefik_external_traffic_policy | default('') %}
+{% if external_proxy | default(false) | bool and external_proxy_trusted_ips | default([]) | length %}
+{% if policy | lower == 'cluster' %}
+{{ fail("traefik_external_traffic_policy=Cluster cannot match a proxy allowlist: k3s servicelb forwards from its pod address") }}
+{% endif %}
+        # A proxy allowlist needs the proxy's real source address; Cluster
+        # policy presents the servicelb pod address instead.
+        externalTrafficPolicy: Local
+{% elif policy | length %}
+        externalTrafficPolicy: {{ policy }}
+{% endif %}
 {% if k3s_control_plane_vip | default('') | length %}
         externalIPs:
           - {{ k3s_control_plane_vip }}
@@ -95,10 +106,18 @@ spec:
       - name: identity-traefik
         mountPath: /etc/traefik/dynamic
         type: configMap
-    # The /data volume (acme.json) is a Longhorn RWO volume on the HA target. Its
-    # root is owned by root, and Traefik runs as 65532, so it could not create
-    # acme.json ("permission denied") and the ACME resolver was skipped. fsGroup
-    # makes the kubelet chown the volume for the pod.
+    # The /data volume (acme.json) is a Longhorn RWO volume on the HA target. A
+    # rolling update cannot attach it to the new pod until the old pod releases
+    # it, and the old pod is not removed until the new one is ready, so the
+    # rollout deadlocks. Recreate removes the old pod first.
+    #
+    # The Traefik chart reads its rollout policy from updateStrategy (NOT
+    # deployment.strategy; that key is silently ignored).
+    updateStrategy:
+      type: Recreate
+    # Its root is owned by root, and Traefik runs as 65532, so it could not
+    # create acme.json ("permission denied") and the ACME resolver was skipped.
+    # fsGroup makes the kubelet chown the volume for the pod.
     podSecurityContext:
       fsGroup: 65532
       fsGroupChangePolicy: OnRootMismatch

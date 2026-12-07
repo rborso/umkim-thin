@@ -77,6 +77,12 @@ external_proxy: false
 # the request as https. Leave empty and Traefik uses the TCP peer scheme, so
 # forward-auth rejects the target URL as insecure.
 external_proxy_trusted_ips: []
+# Traefik Service traffic policy. Empty keeps Cluster, where a NodePort
+# rewrites the proxy's source to the node address (the template adds those node
+# addresses to the trusted list). Set Local only when the proxy targets the
+# nodes that run Traefik rather than the VIP: Local preserves the proxy address
+# but stops serving on nodes without a local Traefik endpoint.
+traefik_external_traffic_policy: ""
 
 # NetworkPolicy: default-deny ingress for the app namespaces, with allowances.
 enable_network_policies: true

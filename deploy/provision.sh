@@ -172,6 +172,23 @@ fi
 [ -n "${trusted_management_cidrs:-}" ] && printf 'trusted_management_cidrs: "%s"\n' "${trusted_management_cidrs}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${trusted_management_exclude_cidrs:-}" ] && printf 'trusted_management_exclude_cidrs: "%s"\n' "${trusted_management_exclude_cidrs}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${external_proxy:-}" ] && printf 'external_proxy: %s\n' "$(printf '%s' "$external_proxy" | tr '[:upper:]' '[:lower:]')" >> "$stage/ansible/group_vars/all/99-local.yml"
+# The trusted-IP allowlist is a CSV in the environment but a YAML list in the
+# role. Render each entry as a quoted scalar; the template adds the node
+# addresses because a NodePort rewrites the proxy source.
+if [ -n "${external_proxy_trusted_ips:-}" ]; then
+  {
+    echo 'external_proxy_trusted_ips:'
+    printf '%s\n' "${external_proxy_trusted_ips}" | tr ',' '\n' |
+      while IFS= read -r ip; do
+        ip=$(printf '%s' "$ip" | tr -d '[:space:]')
+        case "$ip" in
+          *[!0-9./:]*) echo "error: invalid external_proxy_trusted_ips entry" >&2; exit 1 ;;
+        esac
+        [ -n "$ip" ] && printf '  - "%s"\n' "$ip"
+      done
+  } >> "$stage/ansible/group_vars/all/99-local.yml"
+fi
+[ -n "${traefik_external_traffic_policy:-}" ] && printf 'traefik_external_traffic_policy: "%s"\n' "${traefik_external_traffic_policy}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${longhorn_replica_count:-}" ] && printf 'longhorn_replica_count: %s\n' "${longhorn_replica_count}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${longhorn_extra_disk:-}" ] && printf 'longhorn_extra_disk: "%s"\n' "${longhorn_extra_disk}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${longhorn_data_fs:-}" ] && printf 'longhorn_data_fs: "%s"\n' "${longhorn_data_fs}" >> "$stage/ansible/group_vars/all/99-local.yml"

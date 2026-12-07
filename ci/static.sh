@@ -10,6 +10,17 @@ cd "$(dirname "$0")/.."
 identity_values="ci/test-values/identity.yaml"
 console_args=(--set consoleHost=console.example.com)
 
+echo ">> traefik rollout policy and proxy trust"
+# The Traefik chart reads updateStrategy, not deployment.strategy: a rolling
+# update deadlocks on its RWO volume. An external-proxy allowlist needs Local
+# traffic policy, because Cluster presents the servicelb pod address.
+grep -q 'updateStrategy:' install.sh
+grep -q 'updateStrategy:' deploy/ansible/roles/traefik/templates/helmchartconfig.yaml.j2
+! grep -q 'deployment:' deploy/ansible/roles/traefik/templates/helmchartconfig.yaml.j2 ||
+  ! grep -q 'strategy:' deploy/ansible/roles/traefik/templates/helmchartconfig.yaml.j2
+grep -q 'externalTrafficPolicy: Local' deploy/ansible/roles/traefik/templates/helmchartconfig.yaml.j2
+echo "   ok"
+
 echo ">> gofmt"
 python3 -m unittest discover -s deploy -p 'test_*replace*.py'
 grep -q 'directory_delegations=N' deploy/ansible/roles/longhorn_host/tasks/main.yml

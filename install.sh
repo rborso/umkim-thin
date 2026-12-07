@@ -61,6 +61,9 @@ EXTERNAL_PROXY="${UMKIM_THIN_EXTERNAL_PROXY:-}"
 # Optional source addresses of that proxy ("10.0.0.5,10.0.0.6"); empty trusts
 # forwarded headers from any source on web/websecure.
 EXTERNAL_PROXY_TRUSTED_IPS="${UMKIM_THIN_EXTERNAL_PROXY_TRUSTED_IPS:-}"
+# Traefik Service traffic policy. Empty keeps Cluster, which is what the
+# trusted-address list assumes (NodePort rewrites the source to a node address).
+EXTERNAL_TRAFFIC_POLICY="${UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY:-}"
 SKIP_PREFLIGHT=0
 SKIP_DNS_CHECK=0
 SKIP_PORT_CHECK=0
@@ -141,9 +144,18 @@ Options:
                         public URLs stay https://<zone>.
   --external-proxy-trusted-ips <csv>
                         Source addresses of that proxy; Traefik accepts its
-                        X-Forwarded-* headers only from them. Empty trusts any
-                        source (safe only while web is reachable solely by the
-                        proxy).
+                        X-Forwarded-* headers only from them. The installer also
+                        trusts this node's addresses when a NodePort rewrites the
+                        source. Empty trusts any source (safe only while web is
+                        reachable solely by the proxy).
+  --external-traffic-policy <Cluster|Local>
+                        Traefik Service traffic policy. With
+                        --external-proxy-trusted-ips the installer forces Local:
+                        Cluster policy presents k3s's servicelb pod address to
+                        Traefik, so no per-proxy allowlist can match. Local
+                        preserves the proxy address but only serves on a node
+                        that runs Traefik, so point the proxy at those nodes
+                        (see docs/install.md).
   --reuse-k3s           Use an existing k3s installation.
   --skip-preflight      Skip OS/resource/command checks (not recommended).
   --skip-dns-check      Do not require auth.<zone>/console.<zone> to resolve.
@@ -210,6 +222,8 @@ while [ $# -gt 0 ]; do
     --no-external-proxy) EXTERNAL_PROXY=false; shift ;;
     --external-proxy-trusted-ips) EXTERNAL_PROXY_TRUSTED_IPS="${2:?--external-proxy-trusted-ips needs a value}"; EXTERNAL_PROXY=true; shift 2 ;;
     --external-proxy-trusted-ips=*) EXTERNAL_PROXY_TRUSTED_IPS="${1#*=}"; EXTERNAL_PROXY=true; shift ;;
+    --external-traffic-policy) EXTERNAL_TRAFFIC_POLICY="${2:?--external-traffic-policy needs Cluster or Local}"; shift 2 ;;
+    --external-traffic-policy=*) EXTERNAL_TRAFFIC_POLICY="${1#*=}"; shift ;;
     --reuse-k3s)       REUSE_K3S=1; shift ;;
     --skip-preflight)  SKIP_PREFLIGHT=1; shift ;;
     --skip-dns-check)  SKIP_DNS_CHECK=1; shift ;;
@@ -359,6 +373,12 @@ reuse_previous_values() {
       EXTERNAL_PROXY_TRUSTED_IPS="$got"
     fi
   fi
+  if [ -z "$EXTERNAL_TRAFFIC_POLICY" ]; then
+    got=$(sed -n 's/^UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY=//p' "$cfg" | head -1)
+    if [ -n "$got" ]; then
+      EXTERNAL_TRAFFIC_POLICY="$got"
+    fi
+  fi
   return 0
 }
 
@@ -374,6 +394,7 @@ merge_words() {
   done
   printf '%s' "$out"
 }
+
 
 # detect_trusted_lan adds the host's directly attached private IPv4 subnets to
 # the trusted-management CIDRs and excludes the default gateway. Excluding the
@@ -1009,12 +1030,14 @@ UMKIM_THIN_TRUSTED_MANAGEMENT_EXCLUDE_CIDRS=${TRUSTED_MANAGEMENT_EXCLUDE_CIDRS:-
 # forwards plain HTTP to the web entrypoint. Sticky across re-runs.
 UMKIM_THIN_EXTERNAL_PROXY=$(external_proxy_bool)
 UMKIM_THIN_EXTERNAL_PROXY_TRUSTED_IPS=$EXTERNAL_PROXY_TRUSTED_IPS
+UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY=$EXTERNAL_TRAFFIC_POLICY
 EOF
   chmod 644 "$STATE_DIR/config.env"
 }
 
 write_traefik_config() {
   local acme_block="" web_redirect web_redirect_comment proxy_block=""
+  local etp_block="" trusted="" trusted_ips=""
   # Behind an external TLS-terminating proxy Traefik must NOT redirect web to
   # websecure: the proxy forwards plain HTTP, so a redirect would loop. The
   # ACME resolver arguments are dropped as well; no certificate is issued here.
@@ -1023,8 +1046,11 @@ write_traefik_config() {
     web_redirect='        allowACMEByPass: true'
     # Traefik ignores a proxy's X-Forwarded-Proto unless it trusts the source.
     # Authelia then sees an http target URL and rejects forward-auth.
-    local trusted=""
     if [ -n "$EXTERNAL_PROXY_TRUSTED_IPS" ]; then
+      # With Local traffic policy the request reaches Traefik with the proxy's
+      # real source address (see the policy check below). With Cluster policy
+      # k3s's servicelb forwards from its own pod address, which no per-proxy
+      # allowlist can match without trusting the whole pod network.
       trusted="      - \"--entryPoints.web.forwardedHeaders.trustedIPs=$EXTERNAL_PROXY_TRUSTED_IPS\"
       - \"--entryPoints.websecure.forwardedHeaders.trustedIPs=$EXTERNAL_PROXY_TRUSTED_IPS\"
 "
@@ -1060,6 +1086,26 @@ write_traefik_config() {
 "
     fi
   fi
+  case "$EXTERNAL_TRAFFIC_POLICY" in
+    "") ;;
+    Cluster|cluster) EXTERNAL_TRAFFIC_POLICY=Cluster ;;
+    Local|local) EXTERNAL_TRAFFIC_POLICY=Local ;;
+    *) die "--external-traffic-policy must be Cluster or Local" ;;
+  esac
+  # A proxy allowlist needs the proxy's real source address. Under Cluster
+  # policy k3s's servicelb forwards from its own pod address instead, so the
+  # allowlist can never match. Default to Local; refuse an explicit Cluster.
+  if [ -n "$EXTERNAL_PROXY_TRUSTED_IPS" ]; then
+    if [ "$EXTERNAL_TRAFFIC_POLICY" = Cluster ]; then
+      die "--external-traffic-policy Cluster cannot work with --external-proxy-trusted-ips; use Local or omit the allowlist"
+    fi
+    EXTERNAL_TRAFFIC_POLICY=Local
+    info "front proxy: Traefik uses Local traffic policy so its source address survives"
+  fi
+  if [ "$EXTERNAL_TRAFFIC_POLICY" = Local ]; then
+    etp_block='        externalTrafficPolicy: Local
+'
+  fi
   cat > "$STATE_DIR/traefik-config.yaml" <<EOF
 # Generated by install.sh. k3s ships Traefik as a HelmChart; this config adds
 # the file provider for the identity middleware (and, unless a front proxy
@@ -1074,7 +1120,7 @@ spec:
     service:
       spec:
         type: LoadBalancer
-    ports:
+${etp_block}    ports:
       web:
         # Pin the NodePorts the lab router forwards to (WAN 80/443 ->
         # 192.0.2.10:30080/30443). The Ansible path pins the same ports.
@@ -1129,9 +1175,14 @@ $acme_block$proxy_block      - "--providers.file.directory=/etc/traefik/dynamic"
       periodSeconds: 10
       timeoutSeconds: 2
       failureThreshold: 3
+    # The Traefik chart reads its rollout policy from updateStrategy (NOT
+    # deployment.strategy). The /data volume is RWO, so a rolling update
+    # deadlocks: the new pod cannot attach until the old one releases it, and
+    # the old one is not removed until the new one is ready. Recreate removes
+    # the old pod before creating the new one.
+    updateStrategy:
+      type: Recreate
     deployment:
-      strategy:
-        type: Recreate
       initContainers:
         - name: volume-permissions
           image: busybox:1.36.1

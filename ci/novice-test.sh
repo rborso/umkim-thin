@@ -185,7 +185,8 @@ helm template console charts/umkim-thin -f "$tmp/render-proxy/console-values.yml
 ok "--external-proxy publishes plain HTTP and disables ACME"
 
 # Pinning the proxy's source addresses must replace the insecure trust with an
-# explicit allowlist (no insecure flag, no silent widening).
+# explicit allowlist and force Local traffic policy: under Cluster policy k3s
+# servicelb presents its own pod address, which the allowlist cannot match.
 ./install.sh --render-only --zone example.com --email admin@example.com \
   --external-proxy --external-proxy-trusted-ips 10.0.0.5,10.0.0.6 --out "$tmp/render-proxy-ips" >/dev/null || \
   fail "install.sh --external-proxy-trusted-ips --render-only failed"
@@ -195,8 +196,15 @@ values = yaml.safe_load(open(sys.argv[1]))["spec"]["valuesContent"]
 assert "web.forwardedHeaders.trustedIPs=10.0.0.5,10.0.0.6" in values, values
 assert "websecure.forwardedHeaders.trustedIPs=10.0.0.5,10.0.0.6" in values, values
 assert "forwardedHeaders.insecure" not in values, "an allowlist must not also trust every source"
+assert "externalTrafficPolicy: Local" in values, "an allowlist requires Local traffic policy"
 PY
 ok "--external-proxy-trusted-ips pins the forwarded-header trust"
+
+./install.sh --render-only --zone example.com --email admin@example.com \
+  --external-proxy --external-proxy-trusted-ips 10.0.0.5 \
+  --external-traffic-policy Cluster --out "$tmp/render-proxy-cluster" >/dev/null 2>&1 && \
+  fail "an allowlist with Cluster traffic policy must be refused"
+ok "an allowlist refuses Cluster traffic policy"
 
 echo "== trust-lan detection =="
 fakebin="$tmp/fakebin"

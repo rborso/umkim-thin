@@ -149,6 +149,21 @@ somewhere in front of the cluster, e.g. a proxy on `dev.example.com` holding
   is required: without it Traefik reports the peer scheme and Authelia rejects
   the forward-auth request with *"Target URL ... has an insecure scheme
   'http'"*.
+- **A trusted proxy allowlist requires `Local` traffic policy.**
+  `--external-proxy-trusted-ips` (`external_proxy_trusted_ips`) makes the
+  installer force Traefik's Service to `externalTrafficPolicy: Local`. Under
+  the default `Cluster` policy, k3s's servicelb forwards from its **own pod
+  address**, so Traefik never sees the proxy's address and the allowlist never
+  matches — forward-auth then rejects with *"Target URL ... has an insecure
+  scheme 'http'"*. `Local` preserves the proxy's real address. It also stops a
+  NodePort from serving on nodes without a local Traefik endpoint, so point
+  the proxy at the node(s) that run Traefik, or at several with failover.
+  The VIP works only when the VIP holder runs Traefik; otherwise use the
+  `insecure=true` trust (no allowlist) and keep the `web` entrypoint reachable
+  solely by the proxy.
+- Without a trusted-IP allowlist (the default), Traefik keeps `Cluster` policy
+  and accepts forwarded headers from any source (`forwardedHeaders.insecure`).
+  That is safe only while `web` is reachable solely by the proxy.
 - URLs the platform prints and stores stay `https://<host>`: the front proxy is
   what makes them https.
 - The VPN routes are unchanged: they stay on the internal `vpn` entrypoint and
