@@ -128,6 +128,13 @@ Static checks: `go test -race ./...`, `go vet ./...`, `ci/static.sh` all pass.
    records. Backups without it force re-verification, which is the safe default.
 7. **Manual fallback.** Verify LLDAP admin reset still works and document it.
 
+## Seeing who has verified
+
+**Console → Access → People** lists every directory account and its recovery
+status (verified, unverified, none, or disabled when the chart is absent). It
+reads the recovery state from the pod's internal-only status port and joins by
+the directory UUID; see `docs/releases/0.3.32.md`.
+
 ## Enable, rollback, and user-facing behavior
 
 Enable by deploying the two services and linking to them from the portal. Disable
