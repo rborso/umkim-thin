@@ -271,7 +271,19 @@ test.describe('tenant can work in homebox and sparkyfitness', () => {
           .catch(() => 0);
       const { context, page } = await oidcLogin(browser, host, {
         credentials: { username: user, password: pass },
-        ready: async (pg) => (await status(pg)) === 200,
+        // get-session answers 200 with a null body when anonymous, so a status
+        // check alone is a false pass (it was exactly that before this fix).
+        ready:
+          p.app === 'sparkyfitness'
+            ? async (pg) =>
+                pg
+                  .evaluate(async () => {
+                    const r = await fetch('/api/auth/get-session', { credentials: 'same-origin' });
+                    const b = await r.json().catch(() => null);
+                    return Boolean(b?.user?.email);
+                  })
+                  .catch(() => false)
+            : async (pg) => (await status(pg)) === 200,
       });
       expect(await status(page), `${p.app} API for the tenant`).toBe(200);
       await context.close();

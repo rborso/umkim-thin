@@ -86,10 +86,17 @@ func TestJobStoreEvictsFinishedJobs(t *testing.T) {
 		t.Fatalf("only %d/%d jobs finished", done.Load(), maxFinishedJobs+25)
 	}
 	s.mu.Lock()
-	n := len(s.m)
+	finished := 0
+	for _, id := range s.order {
+		if s.m[id].Finished != nil {
+			finished++
+		}
+	}
 	s.mu.Unlock()
-	if n > maxFinishedJobs {
-		t.Fatalf("job history kept %d entries; bound is %d", n, maxFinishedJobs)
+	// Running jobs are not history: assert the bound on finished entries, not
+	// on the map (a slow first batch could still be running under load).
+	if finished > maxFinishedJobs {
+		t.Fatalf("job history kept %d finished entries; bound is %d", finished, maxFinishedJobs)
 	}
 }
 

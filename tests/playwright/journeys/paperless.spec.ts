@@ -1,4 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { installed, hostOf, portalSession, appAdmin, waitFor } from '../lib/session';
 
 // Client simulation for Paperless: what the "consume" folder and the web UI do.
@@ -60,10 +64,10 @@ test.describe('paperless client', () => {
   // consume uploads a document and waits for the consumer to finish, returning
   // the document id (Paperless does not put it on the task, so it is found by
   // searching for the text that only this document contains).
-  async function consume(ctx: any, headers: any, name: string, pdf: Buffer, marker: string) {
+  async function consume(ctx: any, headers: any, name: string, file: Buffer, marker: string, mimeType = 'application/pdf') {
     const up = await ctx.post(`${base()}/api/documents/post_document/`, {
       headers,
-      multipart: { document: { name, mimeType: 'application/pdf', buffer: pdf } },
+      multipart: { document: { name, mimeType, buffer: file } },
     });
     expect([200, 201], `upload -> ${up.status()}`).toContain(up.status());
     const taskId = (await up.json()).toString().replace(/"/g, '');
@@ -120,6 +124,34 @@ test.describe('paperless client', () => {
 
     await ctx.delete(`${base()}/api/documents/?documents=${id}`, { headers });
     await ctx.dispose();
+  });
+
+
+  test('an image-only document is OCRed and searchable @check:paperless_image_ocr', async () => {
+    test.setTimeout(300_000);
+    const { ctx, headers } = await api();
+    // digits only: OCR reliably reads them, whereas I/l and O/0 get confused
+    const marker = `9${Date.now()}`;
+    const dir = mkdtempSync(join(tmpdir(), 'umkim-paperless-ocr-'));
+    let id = '';
+    try {
+      const pdfPath = join(dir, 'scan.pdf');
+      writeFileSync(pdfPath, pdfWithText(marker));
+      // Rasterise the text PDF so the uploaded file has NO text layer: the only
+      // way Paperless can find the marker is by running Tesseract on the image.
+      execFileSync('pdftoppm', ['-r', '200', '-png', '-singlefile', pdfPath, join(dir, 'scan')], { stdio: 'pipe' });
+      const png = readFileSync(join(dir, 'scan.png'));
+      expect(png.length, 'rasterised PNG').toBeGreaterThan(10_000);
+
+      id = await consume(ctx, headers, 'ci-scan.png', png, marker, 'image/png');
+      const doc = await (await ctx.get(`${base()}/api/documents/${id}/`, { headers })).json();
+      expect(doc.content, 'Tesseract extracted the marker from the image').toContain(marker);
+      expect([null, 1], 'one image page').toContain(doc.page_count);
+    } finally {
+      if (id) await ctx.delete(`${base()}/api/documents/?documents=${id}`, { headers }).catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true });
+      await ctx.dispose();
+    }
   });
 
   test('a client tags and correlates a document', async () => {

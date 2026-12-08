@@ -7,9 +7,13 @@ test taxonomy.
 |---|---|---|
 | `apps.spec.ts` | acceptance | route reachability, auth challenge, public-path exemptions, authenticated reachability |
 | `auth.spec.ts` | acceptance | regular-tenant logins: Gitea/Jellyfin/Nextcloud LDAP, Immich/Paperless OIDC, Gitea SSH |
+| `ai.spec.ts` | acceptance | AI stack: model list, completion, per-user keys, cookie-less bearer client |
 | `tls.spec.ts` | acceptance | the edge serves a real certificate for every route |
 | `console.spec.ts` | acceptance | browser login through Authelia + console, Applications page, API/headers |
-| `journeys/` | functional user journeys | complete client workflows (invitation, Gitea, Nextcloud, Immich, Paperless, Servarr); informational |
+| `home.spec.ts` | acceptance | authenticated read-only home page |
+| `lib.spec.ts` | acceptance | a missing token adapter fails loudly |
+| `journeys/tenant.spec.ts` | acceptance | an invited tenant performs an action in each installed app |
+| `journeys/` (the rest) | functional user journeys | complete client workflows; informational, see `docs/journeys.md` for the per-app inventory and plan |
 
 The acceptance specs gate `ci/e2e.sh`. Functional user journeys are reported but
 do not fail the pipeline; they run serially because OCR/indexing is sensitive to

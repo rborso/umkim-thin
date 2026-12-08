@@ -62,7 +62,7 @@ test.describe('vikunja in a browser', () => {
   }) => {
     test.setTimeout(240_000);
     const host = hostOf('vikunja');
-    const user = `ui-vikunja-${Date.now()}`;
+    const user = `ci-vikunja-ui-${Date.now()}`;
     const pass = `Pw${Math.random().toString(36).slice(2, 18)}`;
     await createUser(user, pass, { displayName: user });
 

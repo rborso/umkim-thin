@@ -35,13 +35,18 @@ gating contract check, a platform health check, and an informational workflow.
 | Spec | Category | Covers |
 |---|---|---|
 | `apps.spec.ts` | acceptance | route reachability, auth challenge, public-path exemptions, authenticated reachability |
-| `auth.spec.ts` | acceptance | regular tenant login: Gitea/Jellyfin/Nextcloud LDAP, Immich/Paperless/SparkyFitness/Actual Budget/HomeBox OIDC, Gitea SSH |
+| `ai.spec.ts` | acceptance | AI stack model list, completion shape, per-user key lifecycle, cookie-less bearer client, tenant answer |
+| `auth.spec.ts` | acceptance | regular tenant login: Gitea/Jellyfin/Nextcloud LDAP, Immich/Paperless/SparkyFitness/Actual Budget/HomeBox/BookStack/Vikunja OIDC, Gitea SSH |
 | `tls.spec.ts` | acceptance | the edge serves a real certificate for every route |
 | `console.spec.ts` | acceptance | browser login through Authelia + console, Applications page, Backups tab + `/api/backups`, `/api/status`, CSP/HSTS, anonymous API refusal |
 | `home.spec.ts` | acceptance | authenticated read-only home page and `/api/home`; no admin fields |
+| `lib.spec.ts` | acceptance | a token adapter that does not exist fails loudly instead of returning an empty token |
 
-The gate is run by `ci/e2e.sh` with `npx playwright test apps.spec.ts auth.spec.ts
-tls.spec.ts console.spec.ts home.spec.ts journeys/tenant.spec.ts`.
+The gate is run by `ci/e2e.sh` with `npx playwright test apps.spec.ts
+ai.spec.ts auth.spec.ts tls.spec.ts console.spec.ts home.spec.ts lib.spec.ts
+journeys/tenant.spec.ts`. `tests/e2e/run.sh acceptance` currently omits
+`ai.spec.ts`, `lib.spec.ts` and the tenant journey; that is a known runner
+inconsistency, not a policy choice.
 
 `journeys/tenant.spec.ts` is in the gate rather than the informational journey
 run. `auth.spec.ts` only proves a directory user can *authenticate*, and the
@@ -52,135 +57,17 @@ ordinary action in each app.
 
 ## Functional user journeys
 
-`tests/playwright/journeys/` (informational, but reported with pass/fail).
-All checks are run manually. The suite includes one platform journey and the
-per-app journeys; optional apps add their own when installed. Cross-app checks
-such as Mealie → SparkyFitness are opt-in with `--integrations`. Journeys run
-serially because OCR/indexing is sensitive to concurrent load.
+The per-app inventory is [journeys.md](journeys.md): one section per app, the
+implemented specs and exactly what each asserts, the install targets, and the
+planned P0/P1/P2 backlog for full coverage. This file keeps the taxonomy; the
+journey document keeps the per-app detail.
 
-### Platform
-
-| Journey | What the user/client does |
-|---|---|
-| **Invitation acceptance** (`platform.spec.ts`) | An operator creates an invitation in the console; the invitee opens the public invitation link, chooses a password, and signs in through Authelia. |
-
-### Gitea
-
-| Journey | What the user/client does |
-|---|---|
-| **Repository workflow** | Creates a repository, branches, commits, opens a pull request, merges it, downloads the archive, and deletes the repository. |
-| **Release workflow** | Creates a release and uploads an asset through the multipart API, then reads it back. |
-
-### Nextcloud
-
-| Journey | What the user/client does |
-|---|---|
-| **Client status + capabilities** | Reads `status.php` and the desktop/mobile client capabilities. |
-| **Chunked upload** | Uploads a file larger than the chunk size, assembles it, and verifies the bytes. |
-| **Edit conflict** | Proves a stale `If-Match` is refused and a retry with the current ETag succeeds. |
-| **Trashbin / restore** | Deletes a file, finds it in the trashbin, restores it. |
-| **Public link** | Creates a password-protected share, unlocks it as an anonymous visitor, downloads the content. |
-| **Calendar** | Creates a CalDAV calendar and event, reads it back. |
-| **Document editor** | Checks the Collabora WOPI discovery the browser editor depends on. |
-
-### Immich
-
-| Journey | What the user/client does |
-|---|---|
-| **Photo pipeline** | Uploads photos, waits for thumbnails, downloads the originals and compares bytes. |
-| **Album + public link** | Creates an album, adds a photo, creates a public link, and opens it without a session. |
-| **API key** | Creates an API key and uses it to authenticate and upload as an automation client. |
-
-### Paperless
-
-| Journey | What the user/client does |
-|---|---|
-| **Consume + OCR** | Uploads a real PDF, waits for the consumer, verifies the text layer, preview/thumbnail/original. |
-| **Metadata** | Tags a document, assigns a correspondent, filters by the tag, and checks the associations. |
-
-### Servarr
-
-| Journey | What the user/client does |
-|---|---|
-| **API keys** | Queries Sonarr, Radarr and Prowlarr status with each app's own API key. |
-| **Shared media root** | Creates an accessible root folder on the shared media volume. |
-| **Download client** | Reaches qBittorrent's API through the portal session. |
-
-### Actual Budget
-
-| Journey | What the user/client does |
-|---|---|
-| **Budget sync** | Logs in through OIDC, creates a budget, account and transaction with the official API client, syncs it, then downloads the same budget into a second client and verifies the transaction. |
-
-### HomeBox
-
-| Journey | What the user/client does |
-|---|---|
-| **Inventory CRUD** | Creates a location, item, tag and photo; reads them back; finds the item by search and in the CSV export. |
-
-### Vaultwarden
-
-| Journey | What the user/client does |
-|---|---|
-| **SSO + client master key** | Signs in through Authelia as a fresh directory user, completes the first-time client-side master-password setup, creates an encrypted secure note, then re-authenticates with SSO, unlocks with the master password, and verifies the note decrypts. |
-
-### BookStack
-
-| Journey | What the user/client does |
-|---|---|
-| **Write and edit a page** (`journeys/bookstack-ui.spec.ts`) | Creates a book, adds a page inside it, reopens the editor and confirms it holds the text, replaces the body, then reloads: the edit renders and the original draft is gone. |
-| **API token write** (`journeys/bookstack.spec.ts`) | An API token writes a page and reads it back. |
-
-### Vikunja
-
-| Journey | What the user/client does |
-|---|---|
-| **A person's first use** (`journeys/vikunja-ui.spec.ts`) | Signs in through the portal and the app, makes a list, adds a task with a due date, ticks it off, then reloads and confirms all of it is still there. |
-| **Task round trip** (`journeys/vikunja.spec.ts`) | An API token creates a project and a task, completes it, and reads the due date back. |
-
-### The AI stack's per-user keys
-
-Two checks, and the second is the one that matters:
-
-| Check | What it proves |
-|---|---|
-| `llm_user_api_key_lifecycle` | A **non-admin** mints a key, lists models, completes a chat request, revokes the key, and the key then answers 401. An admin passes even when per-user keys are off, so this has to be an ordinary invited user. |
-| `llm_api_key_bearer_client` | The same key works from a **cookie-less** client. This is what an editor plugin, a CLI or a phone app is, and it is the check that exposed a real defect: Authelia's forward-auth intercepted `/api/v1/*` and answered the bearer token with a 302 to the portal, so the token never reached Open WebUI. Every call in the first check runs from the app's origin, where the portal cookie rides along - which is why it passed while no client could use a key at all. |
-
-When adding a check for a client-facing API, ask which session it carries. A test
-that runs inside the app's origin is not testing the API; it is testing the app.
-
-### Why two kinds of journey
-
-The API journeys prove the writes reach the server. The `-ui` journeys load the
-application, which is a different question: an app whose API works and whose front
-end does not - a redirect loop after login, a broken asset bundle, an editor that
-opens empty - passes the first and fails the second.
-
-Writing them surfaced six behaviours worth knowing, because each one failed as a
-hang or a *false pass* first:
-
-- Neither app auto-logs-in on OIDC. Vikunja needs its "Log in with …" button, and
-  BookStack needs `#oidc-login` **by id** - its text is only an icon, so a
-  role/name locator matches nothing.
-- BookStack follows a form POST with client-side JS, so a click that waits for the
-  navigation hangs even though the save worked. Use `noWaitAfter` and an explicit
-  URL wait.
-- A new BookStack page's first save stays at `/draft/<id>`; the slug appears on a
-  later save. Waiting for `/page/` hangs.
-- BookStack's page body is TinyMCE in an iframe. `fill()` on the hidden textarea
-  hangs, and setting `.value` saves an **empty page** rather than failing - only
-  the editor's own `setContent()` is correct.
-- A saved BookStack page still carries a hidden `html` textarea, so "is there a
-  textarea" is not "is the editor open". Check the iframe instead.
-- A saved page paints after its success banner, so a read-back assertion needs a
-  retry rather than one `innerText` call.
-
-### Cross-app (opt-in)
-
-| Journey | What the user/client does |
-|---|---|
-| **Mealie → SparkyFitness** | Creates a Mealie recipe, runs the console's one-click Mealie integration, and finds the recipe through SparkyFitness's Mealie provider. Requires `--integrations`. |
+`tests/playwright/journeys/` is informational by default (`playwright test
+journeys --workers=1`); `ci/extended.sh` makes it fatal with
+`JOURNEYS_GATING=1`. The exception is `journeys/tenant.spec.ts`, which is always
+in the gate. Journeys run serially because OCR/indexing is sensitive to
+concurrent load. Cross-app checks such as Mealie → SparkyFitness are opt-in with
+`--integrations`.
 
 ## Fault injection
 

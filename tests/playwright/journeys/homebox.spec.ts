@@ -103,3 +103,53 @@ test.describe('homebox client', () => {
     }
   });
 });
+
+// P0 update path: an item can be moved to another location and its quantity
+// changed. The create/search/export journey above covers the read side; this
+// one proves the update side a household actually uses.
+test.describe('homebox update', () => {
+  test.skip(!installed('homebox'), 'homebox is not installed');
+  test.skip(!PASS, 'UMKIM_THIN_PASSWORD not set');
+  const host = hostOf('homebox');
+  const base = `https://${host}`;
+
+  test('an item moves between locations and keeps its new quantity @check:homebox_item_move', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const { context, page } = await oidcLogin(browser, host, {
+      credentials: { username: USER, password: PASS },
+      ready: async (p) =>
+        p
+          .evaluate(async () => (await fetch('/api/v1/users/self', { credentials: 'same-origin' })).ok)
+          .catch(() => false),
+    });
+    const api = context.request;
+    const marker = `ci-move-${Date.now()}`;
+    let aId = '', bId = '', itemId = '';
+    try {
+      const types = (await (await api.get(`${base}/api/v1/entity-types`)).json()) as Array<{ id: string; isLocation: boolean }>;
+      const locationType = types.find((t) => t.isLocation);
+      const itemType = types.find((t) => !t.isLocation);
+      expect(locationType && itemType, 'location and item entity types').toBeTruthy();
+
+      aId = (await (await api.post(`${base}/api/v1/entities`, { data: { name: `${marker} A`, entityTypeId: locationType!.id } })).json()).id;
+      bId = (await (await api.post(`${base}/api/v1/entities`, { data: { name: `${marker} B`, entityTypeId: locationType!.id } })).json()).id;
+      itemId = (await (await api.post(`${base}/api/v1/entities`, {
+        data: { name: `${marker} Item`, entityTypeId: itemType!.id, parentId: aId, quantity: 1 },
+      })).json()).id;
+
+      const moved = await api.put(`${base}/api/v1/entities/${itemId}`, {
+        data: { name: `${marker} Item`, entityTypeId: itemType!.id, parentId: bId, quantity: 3 },
+      });
+      expect([200, 204], `move item -> ${moved.status()}`).toContain(moved.status());
+
+      const read = await (await api.get(`${base}/api/v1/entities/${itemId}`)).json();
+      expect(read.parent?.id ?? read.parentId, 'the item is under location B').toBe(bId);
+      expect(Number(read.quantity), 'the quantity updated').toBe(3);
+    } finally {
+      if (itemId) await api.delete(`${base}/api/v1/entities/${itemId}`).catch(() => undefined);
+      if (aId) await api.delete(`${base}/api/v1/entities/${aId}`).catch(() => undefined);
+      if (bId) await api.delete(`${base}/api/v1/entities/${bId}`).catch(() => undefined);
+      await context.close();
+    }
+  });
+});

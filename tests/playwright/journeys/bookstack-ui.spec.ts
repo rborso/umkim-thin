@@ -102,7 +102,7 @@ test.describe('bookstack in a browser', () => {
   }) => {
     test.setTimeout(300_000);
     const host = hostOf('bookstack');
-    const user = `ui-bs-${Date.now()}`;
+    const user = `ci-bs-ui-${Date.now()}`;
     const pass = `Pw${Math.random().toString(36).slice(2, 18)}`;
     await createUser(user, pass, { displayName: user });
 
