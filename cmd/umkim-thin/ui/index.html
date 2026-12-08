@@ -312,6 +312,49 @@ try {
       <div class="card-head">
         <div>
           <span class="eyebrow">Operations</span>
+          <h2>History</h2>
+          <p class="sub">Recent console actions and background jobs. In-memory only: a console restart clears them.</p>
+        </div>
+        <div><button id="history-refresh">Refresh</button> <span id="history-status" class="muted" role="status" aria-live="polite"></span></div>
+      </div>
+      <h3 style="margin:.2rem 0 .5rem">Audit</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>User</th><th>Action</th><th>App</th><th>Detail</th></tr></thead>
+          <tbody id="audit"><tr><td colspan="5" class="muted">no actions yet</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="margin:1.2rem 0 .5rem">Jobs</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Started</th><th>Job</th><th>Name</th><th>Status</th><th>Finished</th></tr></thead>
+          <tbody id="job-history"><tr><td colspan="5" class="muted">no jobs yet</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Cluster</span>
+          <h2>Nodes and storage</h2>
+          <p class="sub" id="cluster-summary">Read-only health for the nodes and Longhorn volumes.</p>
+        </div>
+        <div><button id="cluster-refresh">Refresh</button> <span id="cluster-status" class="muted" role="status" aria-live="polite"></span></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Node</th><th>Ready</th><th>Roles</th><th>Version</th><th>Internal IP</th><th>Created</th></tr></thead>
+          <tbody id="cluster-nodes"><tr><td colspan="6" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p id="longhorn-summary" class="hint"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Operations</span>
           <h2>Applications</h2>
           <p class="sub">Health, links and setup actions for installed apps, plus installs and upgrades in progress. When Mealie and SparkyFitness are both installed, <strong>Connect Mealie</strong> wires the recipe provider.</p>
         </div>
@@ -454,6 +497,13 @@ try {
           <p class="sub">Create a peer and download its config. Optional; use it when you want a private path to the apps.</p>
         </div>
       </div>
+      <form id="wg-endpoint-form" class="row" style="margin-bottom:.6rem">
+        <label>Public endpoint
+          <input id="wg-endpoint" placeholder="vpn.example.com:51820" autocomplete="off">
+        </label>
+        <button type="submit" class="primary">Save endpoint</button>
+        <span id="wg-endpoint-status" class="muted" role="status" aria-live="polite"></span>
+      </form>
       <form id="wg-form">
         <input id="wg-name" placeholder="client name" required>
         <button type="submit" class="primary">Create client</button>
@@ -634,6 +684,24 @@ try {
     <div class="card">
       <div class="card-head">
         <div>
+          <span class="eyebrow">Public endpoints</span>
+          <h2>Public TLS status</h2>
+          <p class="sub" id="tls-mode"></p>
+        </div>
+        <div><button id="tls-check">Check now</button> <span id="tls-status" class="muted" role="status" aria-live="polite"></span></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Host</th><th>DNS</th><th>HTTP 80</th><th>TLS issuer</th><th>Expires</th><th>Detail</th></tr></thead>
+          <tbody id="tls-hosts"><tr><td colspan="6" class="muted">not checked yet</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint">Checks resolve the hostnames and dial 443/80 from the console pod. In external-proxy mode this tests the public proxy, not the cluster certificate.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
           <span class="eyebrow">TLS</span>
           <h2>Certificates</h2>
           <p class="sub">Upload a manual certificate for an app namespace, or set the default wildcard in Traefik's namespace.</p>
@@ -699,6 +767,7 @@ try {
       <div class="schedule" id="backup-target-form">
         <label>New target <input id="backup-target-name" placeholder="usb" size="10" maxlength="63"></label>
         <button type="button" id="backup-target-add">Add target</button>
+        <button type="button" id="backup-target-remove">Remove target</button>
         <span id="backup-target-status" class="muted" role="status" aria-live="polite"></span>
         <span id="backup-target-hint" class="hint"></span>
       </div>
@@ -905,8 +974,10 @@ try {
     <p id="platform-versions" class="hint"></p>
     <p class="row" style="margin:.6rem 0 0">
       <button type="button" id="platform-check-now">Check now</button>
+      <button type="button" id="platform-backup">Platform backup now</button>
       <a id="platform-release-link" href="#" target="_blank" rel="noopener" hidden>release notes</a>
     </p>
+    <p id="platform-backup-status" class="hint" role="status" aria-live="polite"></p>
     <p id="platform-check-status" class="hint" role="status" aria-live="polite"></p>
     <div style="border:1px solid var(--line);border-radius:.6rem;padding:.8rem;margin-top:.8rem">
       <h4 style="margin:.1rem 0 .5rem">How to check and update the platform</h4>
@@ -984,6 +1055,9 @@ function activateTab(name, updateHash = true) {
   }
   if (name === 'backups') loadBackupScope();
   if (name === 'access') { loadIdentitySettings(); loadPeople(); }
+  if (name === 'overview') loadHistory();
+  if (name === 'certificates') loadTLS();
+  if (name === 'overview') loadCluster();
   if (name === 'email') loadEmailStatus();
 }
 
@@ -1561,7 +1635,10 @@ async function loadBackups() {
 
 // applyBackupSchedule fills the schedule editor and the next/last summary from
 // GET /api/backups. The schedule itself is saved with PUT /api/backups/schedule.
+let BACKUP_TARGETS = [];
+
 function applyBackupSchedule(data) {
+  BACKUP_TARGETS = data.targets || [];
   const auto = document.getElementById('backup-auto');
   if (!auto) return;
   auto.checked = !!data.enabled;
@@ -1674,10 +1751,10 @@ async function responseError(res) {
   return text;
 }
 
-async function createPlatformBackup() {
+async function createPlatformBackup(btnID = 'backup-platform', statusID = 'backup-status') {
   if (!confirm('Platform backup: exports every Kubernetes object (including Secrets), the console and host state, and the identity/Traefik volumes. Application data is not included. Continue?')) return;
-  const btn = document.getElementById('backup-platform');
-  const status = document.getElementById('backup-status');
+  const btn = document.getElementById(btnID);
+  const status = document.getElementById(statusID);
   btn.disabled = true;
   status.textContent = 'Writing a platform backup…';
   try {
@@ -1799,6 +1876,24 @@ async function deleteBackup(name) {
     note(`deleted ${name}`, 'ok');
     await loadBackups();
   } catch (err) { note(String(err.message || err), 'err'); }
+}
+
+async function removeBackupTarget() {
+  const select = document.getElementById('backup-target');
+  const status = document.getElementById('backup-target-status');
+  const target = BACKUP_TARGETS.find(t => t.path === select.value);
+  if (!target) { status.textContent = 'Select a target first.'; return; }
+  if (target.default) { status.textContent = 'The console target cannot be removed.'; return; }
+  if (!confirm(`Remove target "${target.name}"? It must be empty; archives are never deleted.`)) return;
+  status.textContent = 'Removing…';
+  try {
+    const res = await fetch('/api/backups/targets/' + encodeURIComponent(target.name), { method: 'DELETE' });
+    if (!res.ok) throw new Error(await responseError(res));
+    status.textContent = 'Removed ' + target.name + '.';
+    await loadBackups();
+  } catch (err) {
+    status.textContent = 'Not removed: ' + String(err.message || err);
+  }
 }
 
 async function pruneBackups() {
@@ -2836,6 +2931,118 @@ async function loadDiagnostics() {
   } catch (err) {
     rows.innerHTML = `<tr><td colspan="3" class="muted">could not run checks: ${esc(String(err.message || err))}</td></tr>`;
     status.textContent = '';
+  }
+}
+
+async function loadCluster() {
+  const nodes = document.getElementById('cluster-nodes');
+  const summary = document.getElementById('cluster-summary');
+  const longhorn = document.getElementById('longhorn-summary');
+  const status = document.getElementById('cluster-status');
+  if (!nodes) return;
+  status.textContent = 'loading…';
+  try {
+    const res = await fetch('/api/cluster', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    summary.textContent = (data.ha ? 'HA' : 'Single node') + ' · ' + (data.nodes || []).length + ' node(s)';
+    nodes.innerHTML = '';
+    for (const n of data.nodes || []) {
+      const tr = document.createElement('tr');
+      const chip = n.ready ? 'chip' : 'chip err';
+      const roles = (n.roles && n.roles.length) ? n.roles.join(', ') : 'worker';
+      tr.innerHTML = `<td><code>${esc(n.name)}</code></td><td><span class="${chip}">${n.ready ? 'Ready' : 'NotReady'}</span></td>` +
+        `<td>${esc(roles)}</td><td>${esc(n.version || '')}</td><td>${esc(n.internalIP || '')}</td>` +
+        `<td>${n.created ? esc(new Date(n.created).toLocaleDateString()) : '—'}</td>`;
+      nodes.appendChild(tr);
+    }
+    const vols = data.longhorn || [];
+    if (!vols.length) {
+      longhorn.textContent = 'Longhorn is not installed or the console cannot read its volumes.';
+    } else {
+      const unhealthy = vols.filter(v => v.robustness && v.robustness !== 'healthy');
+      longhorn.textContent = `${vols.length} Longhorn volume(s), ${vols.length - unhealthy.length} healthy` +
+        (unhealthy.length ? `, ${unhealthy.length} need attention: ` + unhealthy.map(v => v.name).join(', ') : '') + '.';
+    }
+    status.textContent = data.at ? 'checked ' + new Date(data.at).toLocaleTimeString() : '';
+  } catch (err) {
+    nodes.innerHTML = `<tr><td colspan="6" class="muted">${esc(String(err.message || err))}</td></tr>`;
+    status.textContent = '';
+  }
+}
+
+async function loadTLS() {
+  const rows = document.getElementById('tls-hosts');
+  const mode = document.getElementById('tls-mode');
+  const status = document.getElementById('tls-status');
+  if (!rows) return;
+  status.textContent = 'checking…';
+  try {
+    const res = await fetch('/api/tls?refresh=1', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    mode.textContent = data.mode + (data.acmeEmail ? ' · ACME account ' + data.acmeEmail : '');
+    rows.innerHTML = '';
+    for (const h of data.hosts || []) {
+      const tr = document.createElement('tr');
+      const tlsCell = h.error
+        ? `<span class="chip warn">${esc(h.error)}</span>`
+        : `<span class="chip">${esc(h.issuer || '')}</span>`;
+      tr.innerHTML = `<td><code>${esc(h.host)}</code></td><td>${esc(h.dns || '')}</td>` +
+        `<td>${esc(h.http || '')}</td><td>${tlsCell}</td>` +
+        `<td>${h.expires ? esc(new Date(h.expires).toLocaleString()) : '—'}</td><td>${esc(h.error || '')}</td>`;
+      rows.appendChild(tr);
+    }
+    status.textContent = data.at ? 'checked ' + new Date(data.at).toLocaleTimeString() : '';
+  } catch (err) {
+    rows.innerHTML = `<tr><td colspan="6" class="muted">${esc(String(err.message || err))}</td></tr>`;
+    status.textContent = '';
+  }
+}
+
+async function loadHistory() {
+  const audit = document.getElementById('audit');
+  const jobs = document.getElementById('job-history');
+  const status = document.getElementById('history-status');
+  if (!audit || !jobs) return;
+  status.textContent = 'loading…';
+  try {
+    const [a, j] = await Promise.all([
+      fetch('/api/audit?limit=50', { cache: 'no-store' }),
+      fetch('/api/jobs', { cache: 'no-store' }),
+    ]);
+    if (!a.ok) throw new Error(await responseError(a));
+    if (!j.ok) throw new Error(await responseError(j));
+    const auditData = await a.json();
+    const jobData = await j.json();
+    audit.innerHTML = '';
+    if (!(auditData.entries || []).length) {
+      audit.innerHTML = '<tr><td colspan="5" class="muted">no actions yet</td></tr>';
+    } else {
+      for (const e of auditData.entries) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.user || '')}</td>` +
+          `<td><code>${esc(e.action)}</code></td><td>${esc(e.app || '')}</td><td>${esc(e.detail || '')}</td>`;
+        audit.appendChild(tr);
+      }
+    }
+    jobs.innerHTML = '';
+    const list = (jobData || []).slice().reverse().slice(0, 50);
+    if (!list.length) {
+      jobs.innerHTML = '<tr><td colspan="5" class="muted">no jobs yet</td></tr>';
+    } else {
+      for (const job of list) {
+        const tr = document.createElement('tr');
+        const chip = job.status === 'error' ? 'chip err' : job.status === 'running' ? 'chip warn' : 'chip';
+        tr.innerHTML = `<td>${esc(new Date(job.started).toLocaleString())}</td><td><code>${esc(job.kind)}</code></td>` +
+          `<td>${esc(job.name || '')}</td><td><span class="${chip}">${esc(job.status)}</span></td>` +
+          `<td>${job.finished ? esc(new Date(job.finished).toLocaleString()) : '—'}</td>`;
+        jobs.appendChild(tr);
+      }
+    }
+    status.textContent = `${(auditData.entries || []).length} action(s), ${list.length} job(s)`;
+  } catch (err) {
+    status.textContent = 'Not loaded: ' + String(err.message || err);
   }
 }
 
@@ -3984,6 +4191,40 @@ async function loadWg() {
 
 // The endpoint is what the downloaded config dials; show it, because a wrong
 // (or missing) one is the usual reason a peer never handshakes.
+async function loadWgSettings() {
+  const input = document.getElementById('wg-endpoint');
+  const status = document.getElementById('wg-endpoint-status');
+  if (!input) return;
+  try {
+    const data = await (await fetch('/api/wg/settings')).json();
+    if (!input.matches(':focus')) input.value = data.endpoint || '';
+    status.textContent = data.trustedAccessEnabled ? 'same-URL access on' : '';
+  } catch (err) {
+    status.textContent = 'Not loaded: ' + String(err.message || err);
+  }
+}
+
+async function saveWgEndpoint(event) {
+  event.preventDefault();
+  const input = document.getElementById('wg-endpoint');
+  const status = document.getElementById('wg-endpoint-status');
+  status.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/wg/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: input.value.trim() }),
+    });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    status.textContent = data.endpoint ? 'Saved ' + data.endpoint : 'Cleared.';
+    await loadWgSettings();
+    await loadWgStatus();
+  } catch (err) {
+    status.textContent = 'Not saved: ' + String(err.message || err);
+  }
+}
+
 async function loadWgStatus() {
   const el = document.getElementById('wg-status');
   try {
@@ -3991,7 +4232,7 @@ async function loadWgStatus() {
     const parts = [];
     parts.push(s.endpoint
       ? `Endpoint <code>${esc(s.endpoint)}</code>`
-      : 'No endpoint configured: set UMKIM_THIN_WG_ENDPOINT and restart the console before creating clients.');
+      : 'No endpoint configured: set it below before creating clients.');
     parts.push(s.gatewayInstalled
       ? 'gateway installed'
       : 'gateway not installed — install <strong>WireGuard gateway</strong> from the Catalog');
@@ -4012,6 +4253,7 @@ async function revokeWg(name) {
   finally { loadWg(); loadWgStatus(); }
 }
 
+document.getElementById('wg-endpoint-form')?.addEventListener('submit', saveWgEndpoint);
 document.getElementById('wg-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const name = document.getElementById('wg-name').value.trim();
@@ -4431,17 +4673,22 @@ document.getElementById('platform-check-now').onclick = checkPlatformNow;
 document.getElementById('upgrade-start').onclick = startUpgrade;
 document.getElementById('upgrade-backup-now').onclick = backupBeforeUpgrade;
 document.getElementById('backup-now').onclick = createBackup;
-document.getElementById('backup-platform').onclick = createPlatformBackup;
+document.getElementById('backup-platform').onclick = () => createPlatformBackup();
+document.getElementById('platform-backup')?.addEventListener('click', () => createPlatformBackup('platform-backup', 'platform-backup-status'));
 document.getElementById('backup-apps-all').onclick = () => setBackupScopeAll('#backup-apps', true);
 document.getElementById('backup-apps-none').onclick = () => setBackupScopeAll('#backup-apps', false);
 document.getElementById('backup-vols-all').onclick = () => setBackupScopeAll('#backup-vols', true);
 document.getElementById('backup-vols-none').onclick = () => setBackupScopeAll('#backup-vols', false);
 document.getElementById('backup-schedule-save').onclick = saveBackupSchedule;
 document.getElementById('backup-prune').onclick = pruneBackups;
+document.getElementById('backup-target-remove')?.addEventListener('click', removeBackupTarget);
 document.getElementById('app-ops-logs')?.addEventListener('click', () => appOpsAction('logs'));
 document.getElementById('app-ops-events')?.addEventListener('click', () => appOpsAction('events'));
 document.getElementById('app-ops-restart')?.addEventListener('click', () => appOpsAction('restart'));
 document.getElementById('diagnostics-run')?.addEventListener('click', loadDiagnostics);
+document.getElementById('history-refresh')?.addEventListener('click', loadHistory);
+document.getElementById('tls-check')?.addEventListener('click', loadTLS);
+document.getElementById('cluster-refresh')?.addEventListener('click', loadCluster);
 document.getElementById('backup-target-add').onclick = addBackupTarget;
 document.getElementById('backup-target-name').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') addBackupTarget();
@@ -4481,6 +4728,7 @@ document.getElementById('upgrade-dialog').addEventListener('close', () => {
   loadIdentitySettings();
   loadWg();
   loadWgStatus();
+  loadWgSettings();
   loadCerts();
   loadStorage();
   loadBackups();

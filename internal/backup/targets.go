@@ -145,6 +145,63 @@ func (m *Manager) AddTarget(name string) (Target, error) {
 	return t, nil
 }
 
+// RemoveTarget removes an empty target directory below TargetRoot. It never
+// deletes recursively: an archive, a probe file or any other entry makes the
+// target non-empty and refuses. The selected schedule target and the console's
+// own directory are refused, and the name must be one AddTarget could create.
+func (m *Manager) RemoveTarget(name string) error {
+	name = strings.TrimSpace(name)
+	if !targetNameRE.MatchString(name) || len(name) > 63 {
+		return fmt.Errorf("invalid backup target name %q (use lowercase letters, digits and dashes)", name)
+	}
+	if name == "console" {
+		return fmt.Errorf("the console target cannot be removed")
+	}
+	root := filepath.Clean(strings.TrimSpace(m.cfg.TargetRoot))
+	if root == "" || root == "." {
+		return fmt.Errorf("no backup root is configured")
+	}
+	target := filepath.Join(root, name)
+	if filepath.Dir(target) != root {
+		return fmt.Errorf("invalid backup target %q", name)
+	}
+	if m.cfg.Schedule != nil && filepath.Clean(strings.TrimSpace(m.cfg.Schedule.Get().Target)) == target {
+		return fmt.Errorf("backup target %q is selected; switch the schedule to another target first", name)
+	}
+	fi, err := os.Lstat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("backup target %q does not exist", name)
+		}
+		return fmt.Errorf("checking backup target %q: %w", name, err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("backup target %q must not be a symlink", name)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("backup target %q is not a directory", name)
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return fmt.Errorf("reading backup target %q: %w", name, err)
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("backup target %q is not empty (%d entr%s); remove its archives or switch targets instead",
+			name, len(entries), plural(len(entries), "y", "ies"))
+	}
+	if err := os.Remove(target); err != nil {
+		return fmt.Errorf("removing backup target %q: %w", name, err)
+	}
+	return nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 func (m *Manager) target(path, name string, def bool) Target {
 	t := Target{Name: name, Path: path, Default: def}
 	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {

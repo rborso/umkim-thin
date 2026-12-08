@@ -48,8 +48,9 @@ The console is split into tabs so unrelated operations are not stacked on one
 page:
 
 - **Overview** — the getting-started checklist, the read-only **Diagnostics**
-  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn) and the live
-  **Applications** view. The checklist marks the first app, invite and
+  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn), the bounded
+  **History** card (audit + jobs) and the **Nodes and storage** card (nodes and
+  Longhorn volumes), plus the live **Applications** view. The checklist marks the first app, invite and
   WireGuard client; it is a nudge, not a gate.
 - **Catalog** — installable apps with hostname, exposure, certificate and
   storage-class pickers, followed by the **Installed apps** management table
@@ -60,8 +61,9 @@ page:
   shows the full licence notice and any non-commercial warning.
 - **Access** — **Invitations**, **Login page appearance** and **WireGuard
   clients**. The WireGuard panel shows the endpoint the generated configs dial
-  and whether the gateway is installed, so a peer is never created against a
-  missing gateway or an unset endpoint. Login page appearance sets Authelia's
+  and whether the gateway is installed, and stores a write-only endpoint
+  override in the console settings so a peer is never created against an unset
+  endpoint. Same-URL trusted access is shown read-only. Login page appearance sets Authelia's
   `theme` (`dark` default, `light`, `grey`, `auto`) in the console-owned
   `/data/identity-settings.yml` and rolls the identity release; sessions survive
   in Valkey. **Two-factor authentication** sets `off`/`optional`/`required`;
@@ -72,9 +74,11 @@ page:
   signed-in user; group changes take effect at the next login.
 - **Storage** — local-host disks/RAID/NFS exports and external NFS
   StorageClasses; see [`storage.md`](storage.md).
-- **Certificates** — manual TLS certificates and the default wildcard.
+- **Certificates** — manual TLS certificates and the default wildcard, plus a
+  **Public TLS status** card that resolves the public hosts, checks 80/443 from
+  the console pod and reports issuer/expiry; it does not force ACME renewal.
 - **Catalog** — the live entries plus **Upload catalog…**/**Refresh** (a catalog release can replace `/data/catalog` without a console image rebuild).
-- **Backups** — the editable automatic schedule, data mode, compression and target, **New target** (create + write probe), the archives with whole-backup size, "Back up now" (data), "Platform backup", **Verify** (explicit checksum report), **Prune now** (keep the newest N; 0 keeps everything), and a restore dialog with optional volume/object restore
+- **Backups** — the editable automatic schedule, data mode, compression and target, **New target** (create + write probe), **Remove target** (empty, unselected targets only), the archives with whole-backup size, "Back up now" (data), "Platform backup", **Verify** (explicit checksum report), **Prune now** (keep the newest N; 0 keeps everything), and a restore dialog with optional volume/object restore
   (optionally narrowed to selected apps and volumes), download, restore
   and delete; see [`backup.md`](backup.md).
 
@@ -573,6 +577,7 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/backups/{name}/download` | the archive itself |
 | GET | `/api/backups/{name}/data?volume=ns/pvc` | one volume file copy (when the storage cannot snapshot) |
 | POST | `/api/backups/{name}/restore` | `{confirm:true,data,platform}`; restores state and seed after writing a safety archive; `data` extracts the volume copies (stops workloads), `platform` applies the object export |
+| DELETE | `/api/backups/targets/{name}` | remove an empty, unselected target below the backup root; never recursive |
 | POST | `/api/backups/{name}/verify` | re-hash the archive and its sidecar copies; `{ok,error,archive}` (no mutation) |
 | POST | `/api/backups/prune` | `{keep,confirm:true}`; keep the newest N and delete the rest, 0 keeps everything |
 | DELETE | `/api/backups/{name}` | delete an archive and the snapshots it recorded |
@@ -585,6 +590,11 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/apps/{name}/events` | the newest 50 namespace events |
 | POST | `/api/apps/{name}/restart` | `{component,confirm:true}`; rolls a Deployment/StatefulSet/DaemonSet; audits `app-restart` |
 | GET | `/api/diagnostics` | read-only checks: API, DNS, TLS, SMTP, storage, backups, identity, nodes, Longhorn |
+| GET | `/api/tls` | public host DNS/HTTP-01/TLS status and issuer/expiry |
+| GET | `/api/cluster` | nodes, roles/version/IP and Longhorn volume robustness |
+| GET | `/api/audit?limit=N` | bounded in-memory audit ring |
+| GET | `/api/jobs` | running and finished jobs (bounded history) |
+| GET/PUT | `/api/wg/settings` | effective WireGuard endpoint; PUT stores the runtime override |
 | GET | `/api/apps/{name}/release` | Helm metadata plus user-supplied values, with secret-looking values redacted |
 | GET | `/api/apps/{name}/storage` | render the chart and list its PVCs/classes/sizes |
 | GET | `/api/apps/{name}/plan` | render the chart's PVCs and workload containers |

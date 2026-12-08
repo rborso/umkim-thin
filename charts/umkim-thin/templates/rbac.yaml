@@ -37,6 +37,11 @@ rules:
   - apiGroups: ["traefik.io"]
     resources: [ingressroutes, ingressroutetcps, ingressrouteudps, middlewares, middlewaretcps, traefikservices, tlsoptions, tlsstores, serverstransports]
     verbs: [get, list, watch, create, update, patch, delete]
+  # Read-only health for the diagnostics/cluster card. Longhorn is not part of
+  # the charts Helm installs, so it needs its own rule.
+  - apiGroups: ["longhorn.io"]
+    resources: [volumes, replicas, nodes, engines, snapshots]
+    verbs: [get, list, watch]
   - apiGroups: ["discovery.k8s.io"]
     resources: [endpointslices]
     verbs: [get, list, watch, create, update, patch, delete]

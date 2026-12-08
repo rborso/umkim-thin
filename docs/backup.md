@@ -292,8 +292,13 @@ verify. `GET /api/backups` lists archives with their manifest;
 `KEEP` applies to archives; deleting an archive also deletes the snapshots it
 recorded (best effort). The automatic schedule prunes to KEEP after a run; the
 console's **Prune now** (`POST /api/backups/prune`) applies the same retention
-immediately. `keep: 0` means keep everything, matching the schedule. Snapshots
-are named
+immediately. `keep: 0` means keep everything, matching the schedule.
+
+**Remove target** (`DELETE /api/backups/targets/{name}`) removes only an
+**empty** directory below the backup root, only when it is not the selected
+schedule target, and never recursively. Archives and probe files make it
+refuse; the console target and path-like names are refused. This is for tidying
+an added target, not for deleting archives. Snapshots are named
 `ut-<timestamp>-<pvc>-<hash>`, so they are identifiable without the archive.
 
 ## Limitations

@@ -1100,6 +1100,15 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		audit(r, auth, "backup-target-add", t.Name, t.Path)
 		writeJSON(w, t)
 	})
+	mutating(mux, "DELETE /api/backups/targets/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if err := backups.RemoveTarget(name); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		audit(r, auth, "backup-target-remove", name, "")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mutating(mux, "POST /api/backups", func(w http.ResponseWriter, r *http.Request) {
 		// An empty body (or {"all":true}) is a full backup, which is what the
 		// upgrade pre-backup and older clients send. A body with an apps or
@@ -1512,6 +1521,10 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	registerMFAConsoleAPI(mux, directory, installer, auth)
 	registerAppOps(mux, installer, cat, cfg, auth)
 	registerDiagnostics(mux, installer, cfg, backups, mailStore.load)
+	registerAuditAPI(mux)
+	registerTLSAPI(mux, cfg)
+	registerClusterAPI(mux, cfg)
+	registerWGAPI(mux, cfg, auth)
 	mux.HandleFunc("GET /api/people", peopleHandler(directory))
 	mux.HandleFunc("GET /api/invites", func(w http.ResponseWriter, r *http.Request) {
 		invites, err := directory.ListInvites()
@@ -1601,7 +1614,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /api/wg/clients", func(w http.ResponseWriter, r *http.Request) {
-		peers, err := wg.New(wg.ConfigFromEnv()).List()
+		peers, err := wg.New(effectiveWGConfig(cfg)).List()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -1615,13 +1628,13 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	// config with no endpoint, or with no gateway to dial, is the usual reason
 	// "the VPN does not work".
 	mux.HandleFunc("GET /api/wg/status", func(w http.ResponseWriter, r *http.Request) {
-		st := wg.New(wg.ConfigFromEnv()).Status()
+		st := wg.New(effectiveWGConfig(cfg)).Status()
 		writeJSON(w, map[string]any{
 			"endpoint":             st.Endpoint,
 			"subnet":               st.Subnet,
 			"clients":              st.Clients,
 			"gatewayInstalled":     st.Installed,
-			"trustedAccessEnabled": app.ConfigFromEnv().TrustedAccessEnabled,
+			"trustedAccessEnabled": cfg.TrustedAccessEnabled,
 		})
 	})
 	mutating(mux, "POST /api/wg/clients", func(w http.ResponseWriter, r *http.Request) {
@@ -1633,8 +1646,8 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			return
 		}
 		audit(r, auth, "wg-create", req.Name, "")
-		cfg := wg.ConfigFromEnv()
-		m := wg.New(cfg)
+		wcfg := effectiveWGConfig(cfg)
+		m := wg.New(wcfg)
 		c, err := m.Create(req.Name)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1642,7 +1655,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		}
 		resp := map[string]any{
 			"name": c.Name, "address": c.Address, "publicKey": c.PublicKey, "config": c.Config,
-			"filename": wg.FileName(c.Name), "endpoint": cfg.Endpoint,
+			"filename": wg.FileName(c.Name), "endpoint": wcfg.Endpoint,
 			"gatewayInstalled": m.Status().Installed,
 		}
 		// The config is ~400 bytes; keep the QR large enough that phone
@@ -1655,7 +1668,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	mutating(mux, "DELETE /api/wg/clients/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		audit(r, auth, "wg-delete", name, "")
-		if err := wg.New(wg.ConfigFromEnv()).Delete(name); err != nil {
+		if err := wg.New(effectiveWGConfig(cfg)).Delete(name); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -2037,6 +2050,7 @@ func audit(r *http.Request, auth *consoleAuth, action, name, detail string) {
 		user = strings.TrimSpace(r.Header.Get("Remote-User"))
 	}
 	log.Printf("audit user=%q action=%s app=%q %s", user, action, name, detail)
+	recordAudit(user, action, name, detail)
 }
 
 // backupScopeLabel describes what a backup covered, for the audit log.

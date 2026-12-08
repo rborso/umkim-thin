@@ -29,8 +29,12 @@ again. The UI's **Run checks** button always refreshes.
 - TLS validates the certificate chain with the console image's CA bundle. A lab
   CA fallback or a staging certificate will warn; that is expected. The detail
   names the host, not a secret.
-- Longhorn data needs the CRD read permission. If the console cannot read it,
-  the check says `info`; use the Longhorn UI for the full volume state.
+- Longhorn data needs the CRD read permission. The console chart grants
+  read-only `longhorn.io` access for `volumes`, `replicas`, `nodes`, `engines`
+  and `snapshots`; without Longhorn installed (or with the CRD unavailable) the
+  check says `info`.
+- The same read-only checks appear on **Overview → Nodes and storage** and
+  **Certificates → Public TLS status**; those cards do not mutate anything.
 - The console cannot see host-only state (chrony, SMART, libvirt, etcd
   internals). Those remain in the host runbooks and `install.sh --doctor`.
 - The check is not a substitute for a restore drill or a backup verified off

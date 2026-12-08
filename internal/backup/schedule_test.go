@@ -322,3 +322,67 @@ func TestScheduleTargetValidation(t *testing.T) {
 		t.Fatalf("an absolute target was rejected: %v", err)
 	}
 }
+
+func TestRemoveTargetSafety(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	root := t.TempDir()
+	m.cfg.TargetRoot = root
+
+	// Empty added target removes.
+	if _, err := m.AddTarget("usb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveTarget("usb"); err != nil {
+		t.Fatalf("RemoveTarget(empty): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "usb")); !os.IsNotExist(err) {
+		t.Fatalf("target still exists: %v", err)
+	}
+
+	// A non-empty target is refused and left untouched.
+	if _, err := m.AddTarget("full"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "full", "archive"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveTarget("full"); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("RemoveTarget(non-empty) = %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "full", "archive")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The selected schedule target is refused.
+	if _, err := m.AddTarget("selected"); err != nil {
+		t.Fatal(err)
+	}
+	sched := NewScheduleStore(filepath.Join(t.TempDir(), "schedule.json"), Schedule{})
+	m.cfg.Schedule = sched
+	if err := sched.Set(Schedule{Target: filepath.Join(root, "selected")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveTarget("selected"); err == nil || !strings.Contains(err.Error(), "selected") {
+		t.Fatalf("RemoveTarget(selected) = %v", err)
+	}
+	if err := sched.Set(Schedule{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveTarget("selected"); err != nil {
+		t.Fatalf("RemoveTarget after switch: %v", err)
+	}
+
+	// The console target and invalid names are refused.
+	if err := m.RemoveTarget("console"); err == nil {
+		t.Fatal("the console target was removed")
+	}
+	if err := m.RemoveTarget("bad/name"); err == nil {
+		t.Fatal("a path-like name was accepted")
+	}
+	if err := m.RemoveTarget("missing"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("RemoveTarget(missing) = %v", err)
+	}
+	if err := m.RemoveTarget("full"); err != nil {
+		t.Fatalf("RemoveTarget(emptied): %v", err)
+	}
+}
