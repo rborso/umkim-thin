@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type tlsHostStatus struct {
 type tlsStatus struct {
 	At        time.Time       `json:"at"`
 	Mode      string          `json:"mode"`
+	Vantage   string          `json:"vantage,omitempty"`
 	ACMEEmail string          `json:"acmeEmail,omitempty"`
 	Hosts     []tlsHostStatus `json:"hosts"`
 }
@@ -60,8 +62,14 @@ func collectTLS(cfg app.Config) tlsStatus {
 	out := tlsStatus{
 		At:        time.Now(),
 		Mode:      mode,
+		Vantage:   "public 443 from the console pod",
 		ACMEEmail: os.Getenv("UMKIM_THIN_ACME_EMAIL"),
 		Hosts:     make([]tlsHostStatus, 0, 3),
+	}
+	if cfg.ExternalProxy {
+		if addr := proxyTLSAddr(cfg); addr != "" {
+			out.Vantage = "proxy " + addr
+		}
 	}
 	for _, host := range diagHosts(cfg) {
 		h := tlsHostStatus{Host: host}
@@ -73,23 +81,44 @@ func collectTLS(cfg app.Config) tlsStatus {
 		} else {
 			h.DNS = "unresolved"
 		}
-		h.HTTP = checkHTTP01(host)
-		h.Issuer, h.Expires, h.Error = checkHostTLS(host)
+		h.HTTP = checkHTTP01(cfg, host)
+		h.Issuer, h.Expires, h.Error = checkHostTLS(cfg, host)
 		out.Hosts = append(out.Hosts, h)
 	}
 	return out
 }
 
-func checkHTTP01(host string) string {
+func proxyTLSAddr(cfg app.Config) string {
+	if !cfg.ExternalProxy {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("UMKIM_THIN_EXTERNAL_PROXY_TLS_ADDR"))
+}
+
+func proxyHTTPAddr(cfg app.Config) string {
+	if !cfg.ExternalProxy {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("UMKIM_THIN_EXTERNAL_PROXY_HTTP_ADDR"))
+}
+
+func checkHTTP01(cfg app.Config, host string) string {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	req, err := http.NewRequest(http.MethodGet, "http://"+host+"/.well-known/acme-challenge/", nil)
+	target := "http://" + host + "/.well-known/acme-challenge/"
+	if addr := proxyHTTPAddr(cfg); addr != "" {
+		target = "http://" + addr + "/.well-known/acme-challenge/"
+	}
+	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
 		return "check failed"
+	}
+	if proxyHTTPAddr(cfg) != "" {
+		req.Host = host
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -97,18 +126,21 @@ func checkHTTP01(host string) string {
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+	// Any HTTP answer from the proxy means the port/path is reachable. The
+	// challenge file only exists during issuance, so 403/404 is normal here.
+	if resp.StatusCode >= 200 && resp.StatusCode < 500 {
 		return "reachable (" + resp.Status + ")"
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		return "reachable (404 from the proxy)"
-	}
-	return resp.Status
+	return "unexpected " + resp.Status
 }
 
-func checkHostTLS(host string) (issuer string, expires time.Time, errText string) {
+func checkHostTLS(cfg app.Config, host string) (issuer string, expires time.Time, errText string) {
+	address := net.JoinHostPort(host, "443")
+	if addr := proxyTLSAddr(cfg); addr != "" {
+		address = addr
+	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, "443"),
+	conn, err := tls.DialWithDialer(dialer, "tcp", address,
 		&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	if err != nil {
 		return "", time.Time{}, sanitizeTLSError(err)

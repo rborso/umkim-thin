@@ -696,7 +696,7 @@ try {
           <tbody id="tls-hosts"><tr><td colspan="6" class="muted">not checked yet</td></tr></tbody>
         </table>
       </div>
-      <p class="hint">Checks resolve the hostnames and dial 443/80 from the console pod. In external-proxy mode this tests the public proxy, not the cluster certificate.</p>
+      <p class="hint">Checks resolve the hostnames and dial 443/80. In external-proxy mode the console can check the proxy's internal listener when <code>UMKIM_THIN_EXTERNAL_PROXY_TLS_ADDR</code>/<code>_HTTP_ADDR</code> are set; otherwise it reports that the public path must be verified externally.</p>
     </div>
 
     <div class="card">
@@ -2981,7 +2981,8 @@ async function loadTLS() {
     const res = await fetch('/api/tls?refresh=1', { cache: 'no-store' });
     if (!res.ok) throw new Error(await responseError(res));
     const data = await res.json();
-    mode.textContent = data.mode + (data.acmeEmail ? ' · ACME account ' + data.acmeEmail : '');
+    mode.textContent = data.mode + (data.vantage ? ' · checked via ' + data.vantage : '') +
+      (data.acmeEmail ? ' · ACME account ' + data.acmeEmail : '');
     rows.innerHTML = '';
     for (const h of data.hosts || []) {
       const tr = document.createElement('tr');

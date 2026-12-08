@@ -24,8 +24,12 @@ again. The UI's **Run checks** button always refreshes.
 ## Limits
 
 - DNS and TLS are tested from **inside the console pod**, not from an operator
-  workstation. A host behind a split-horizon DNS or a proxy that only serves
-  the public address can legitimately warn.
+  workstation. Behind an external TLS proxy the console normally cannot use the
+  public hostname (hairpin NAT is often off); set
+  `UMKIM_THIN_EXTERNAL_PROXY_TLS_ADDR`/`UMKIM_THIN_EXTERNAL_PROXY_HTTP_ADDR` to
+  the proxy's internal listeners so the check uses real SNI/Host against the
+  same certificate. Without them, an unreachable public path is reported as
+  `info`, not a certificate warning.
 - TLS validates the certificate chain with the console image's CA bundle. A lab
   CA fallback or a staging certificate will warn; that is expected. The detail
   names the host, not a secret.

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,45 +115,36 @@ func checkDNS(cfg app.Config) diagCheck {
 }
 
 func checkTLS(cfg app.Config) diagCheck {
-	hosts := diagHosts(cfg)
-	if len(hosts) == 0 {
+	st := collectTLS(cfg)
+	if len(st.Hosts) == 0 {
 		return diagCheck{Name: "TLS", Status: "info", Detail: "no public host configured"}
 	}
 	var problems []string
 	var okParts []string
-	worst := time.Duration(24 * time.Hour * 3650)
+	worst := 24 * time.Hour * 3650
 	var worstHost string
-	for _, host := range hosts {
-		dialer := &net.Dialer{Timeout: 5 * time.Second}
-		conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, "443"),
-			&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
-		if err != nil {
-			problems = append(problems, host+": "+sanitizeTLSError(err))
+	for _, h := range st.Hosts {
+		if h.Error != "" {
+			problems = append(problems, h.Host+": "+h.Error)
 			continue
 		}
-		state := conn.ConnectionState()
-		_ = conn.Close()
-		if len(state.PeerCertificates) == 0 {
-			problems = append(problems, host+": no certificate")
-			continue
-		}
-		leaf := state.PeerCertificates[0]
-		left := time.Until(leaf.NotAfter)
-		if left < 0 {
-			problems = append(problems, host+": certificate expired")
-			continue
-		}
+		left := time.Until(h.Expires)
 		if left < 14*24*time.Hour {
-			problems = append(problems, fmt.Sprintf("%s: expires in %s", host, left.Round(time.Hour)))
+			problems = append(problems, h.Host+": expires in "+left.Round(time.Hour).String())
 		}
 		if left < worst {
-			worst, worstHost = left, host
+			worst, worstHost = left, h.Host
 		}
-		okParts = append(okParts, fmt.Sprintf("%s ok (%s)", host, leaf.Subject.CommonName))
+		okParts = append(okParts, h.Host+" ok ("+h.Issuer+")")
 	}
 	if len(problems) > 0 {
-		return diagCheck{Name: "TLS", Status: "warn", Detail: strings.Join(problems, "; "),
-			Hint: "Check Traefik ACME mode, port 80/HTTP-01 reachability, or the default certificate."}
+		detail := strings.Join(problems, "; ")
+		if cfg.ExternalProxy && proxyTLSAddr(cfg) == "" {
+			return diagCheck{Name: "TLS", Status: "info", Detail: detail,
+				Hint: "The console is behind the external proxy and cannot validate the public path from inside. Set UMKIM_THIN_EXTERNAL_PROXY_TLS_ADDR to the proxy's TLS listener, or verify externally."}
+		}
+		return diagCheck{Name: "TLS", Status: "warn", Detail: detail,
+			Hint: "Check the proxy certificate/HTTP-01 path or the default certificate."}
 	}
 	detail := strings.Join(okParts, "; ")
 	if worst < 30*24*time.Hour && worstHost != "" {
