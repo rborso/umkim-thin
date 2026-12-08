@@ -768,7 +768,7 @@ try {
         <div>
           <span class="eyebrow">Recoverability</span>
           <h2>Backups</h2>
-          <p class="sub">One archive per run: console state (invites, app state, WireGuard peers, per-app Helm values), the installer seed, the installed app inventory, and a storage snapshot per application PVC. The archive is metadata; the snapshot is the data.</p>
+          <p class="sub">One archive per run: console state (invites, app state, WireGuard peers, per-app Helm values), the installer seed, the installed app inventory, and application volume data as a CSI snapshot and/or a full file copy. A full copy is portable and restorable even after the app namespace is gone.</p>
         </div>
         <div><button id="backup-now" class="primary">Back up now</button> <button id="backup-platform">Platform backup…</button> <span id="backup-status" class="muted" role="status" aria-live="polite"></span></div>
       </div>
@@ -788,6 +788,7 @@ try {
           <option value="snapshot">snapshots when supported</option>
           <option value="auto">snapshot, else full copy</option>
           <option value="copy">full copy (slow)</option>
+          <option value="both">snapshots + full copy (portable)</option>
         </select></label>
         <label>Target <select id="backup-target"></select></label>
         <label>Compression <select id="backup-compression">
@@ -827,7 +828,7 @@ try {
             <div id="backup-vols" class="scope-list"><span class="muted">loading…</span></div>
           </div>
         </div>
-        <p class="hint">The console state is always included. This choice sets which apps are recorded for a reinstall and which volumes get a storage snapshot. Ticking an app also ticks its volumes. A volume marked <em>no snapshot</em> is on NFS or local-path, which the storage cannot snapshot. Choose a data mode with <em>full copy</em> to capture those files (slow), or back them up on the server.</p>
+        <p class="hint">The console state is always included. This choice sets which apps are recorded for a reinstall and how each volume is captured. Ticking an app also ticks its volumes. A volume marked <em>no snapshot</em> is on NFS or local-path, which the storage cannot snapshot; choose full copy (or both) to capture those files. <em>Both</em> keeps a snapshot for fast in-place rollback and a full copy for restoring a purged app.</p>
       </details>
       <div class="table-wrap">
         <table>
@@ -835,7 +836,7 @@ try {
           <tbody id="backups"><tr><td colspan="9" class="muted">loading…</td></tr></tbody>
         </table>
       </div>
-      <p class="hint">A <strong>data backup</strong> covers the console state and the apps/volumes you select. A <strong>platform backup</strong> covers the cluster itself: every Kubernetes object (including Secrets), the console/host state and the identity stack's volumes. Restoring either puts the console state back and writes a safety archive first; applying a platform object export or a volume copy is a deliberate manual step.</p>
+      <p class="hint">A <strong>data backup</strong> covers the console state and the apps/volumes you select. A <strong>platform backup</strong> covers the cluster itself: every Kubernetes object (including Secrets), the console/host state and the identity stack's volumes. Restoring either puts the console state back and writes a safety archive first. A data restore also reinstalls missing apps from their archived values and reverts their volumes from the recorded copy or snapshot.</p>
     </div>
   </section>
 </main>
@@ -1913,7 +1914,7 @@ async function startRestore() {
       if (failed.length) line += ` Failed: ${failed.map(v => v.namespace + '/' + v.pvc).join(', ')}.`;
     }
     if (body.applied && body.applied.length) line += ` Applied ${body.applied.length} platform objects.`;
-    if (body.snapshots && body.snapshots.length) line += ' Recreate the app PVCs from the listed snapshots before reinstalling.';
+    if (body.volumes && body.volumes.length) line += ' ' + body.volumes.filter(v => !v.restored).length + ' volume(s) failed.';
     status.textContent = line;
     await loadBackups();
   } catch (err) {

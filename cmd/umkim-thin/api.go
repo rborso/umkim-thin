@@ -1209,17 +1209,42 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			Confirm  bool `json:"confirm"`
 			Data     bool `json:"data"`
 			Platform bool `json:"platform"`
+			// Apps is true unless the caller explicitly opts out: restoring a
+			// backup should bring a purged app back, not only its bytes. Apps
+			// already installed are left alone.
+			Apps *bool `json:"apps"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if !req.Confirm {
 			http.Error(w, "confirm the restore (it replaces the console state; a safety archive is written first)", http.StatusBadRequest)
 			return
 		}
+		apps := true
+		if req.Apps != nil {
+			apps = *req.Apps
+		}
 		name := r.PathValue("name")
+		mf, err := backups.Manifest(name)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		rep, err := backups.Restore(name)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if apps {
+			// Reinstall before data: a snapshot restore replaces the PVC and a
+			// file copy extracts into it, so the fresh install has to create the
+			// claim. The archived values keep the credentials/storage that match
+			// the archived data.
+			names, err := reinstallAppsFromArchive(installer, cat.Entries(), mf, cfg.StateDir, nil)
+			rep.Reinstalled = names
+			if err != nil {
+				http.Error(w, "restored state, but reinstalling apps failed: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 		if req.Data {
 			vols, err := backups.RestoreVolumes(r.Context(), name)
@@ -1238,7 +1263,7 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			}
 		}
 		audit(r, auth, "backup-restore", name,
-			fmt.Sprintf("%d files, safety %s, data=%t platform=%t", len(rep.Restored), rep.SafetyArchive, req.Data, req.Platform))
+			fmt.Sprintf("%d files, safety %s, apps=%t data=%t platform=%t", len(rep.Restored), rep.SafetyArchive, apps, req.Data, req.Platform))
 		writeJSON(w, rep)
 	})
 	// prune keeps the newest N archives; keep 0 means “keep everything”, which
@@ -1967,7 +1992,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		// External storage apply runs Helm with a 5-minute wait and may follow
 		// a slow showmount probe. Keep the admin response open long enough to
 		// return the real result instead of a truncated timeout.
-		WriteTimeout:   10 * time.Minute,
+		WriteTimeout:   30 * time.Minute,
 		IdleTimeout:    120 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}

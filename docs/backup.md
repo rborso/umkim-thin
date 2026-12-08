@@ -4,7 +4,7 @@ The console writes two kinds of backup, deliberately separate:
 
 | Kind | Covers | Archive |
 |---|---|---|
-| **Data backup** | the console state, the app inventory and the selected app volumes (CSI snapshot, or a full file copy when the storage cannot snapshot) | `umkim-thin-<ts>.tar.gz`, plus `<archive>-data-<ns>-<pvc>.tar.gz` copies |
+| **Data backup** | the console state, the app inventory and the selected app volumes as CSI snapshots and/or full file copies (`off`, `snapshot`, `auto`, `copy`, `both`) | `umkim-thin-<ts>.tar.gz`, plus `<archive>-data-<ns>-<pvc>.tar.gz` copies |
 | **Platform backup** | the cluster itself: every Kubernetes object (including Secrets), the console and host state, and the platform volumes (LLDAP, Authelia, Traefik ACME) | `umkim-thin-<ts>-platform.tar.gz`, plus copies for the platform volumes |
 
 A data backup cannot rebuild the cluster, and a platform backup does not contain
@@ -66,6 +66,7 @@ The **Data** setting is one of:
 | `snapshot` | A CSI `VolumeSnapshot` per volume; a warning when the storage cannot (NFS, local-path, no class). |
 | `auto` | Snapshot where the storage supports it, **full file copy** for the rest. The default, so a schedule on local-path or plain NFS still captures the data. |
 | `copy` | Always copy the volume contents into a `.tar.gz` (slow, but works on NFS and local-path). |
+| `both` | Snapshot **and** full file copy of every volume. The snapshot is the fast in-place rollback; the copy is what restores a purged app. Use a shared target with room for the copies. |
 
 ## Where backups go
 
@@ -232,38 +233,58 @@ possible.
 
 ## Restore
 
-Two steps, in this order:
+A restore is designed to bring an app back **whole**, not only its metadata:
 
-1. **Data.** Create a PVC from the archive's snapshot and let the app's
-   StatefulSet/Deployment mount it. The console prints the snapshot names; it
-   does not apply them, because replacing a live PVC is a destructive operation.
-   On Longhorn that is a `VolumeSnapshot` → `PersistentVolumeClaim` restore; on a
-   CSI driver without snapshots, restore the volume from the VM or NFS backup.
-2. **State.** Restore the archive:
+1. **State and apps.** The console restores the archive's state and seed, then
+   reinstalls catalog apps that are missing, at the chart version recorded in
+   the manifest and using the archived `state/apps/<app>-values.yaml`. That
+   keeps the app's credentials and storage choices aligned with its data. Apps
+   that are already installed are left alone.
+   - CLI: `--apps`
+   - API: `POST /api/backups/{name}/restore` with `"apps": true` (the default;
+     `"apps": false` opts out)
+   - Console: **Backups → Restore** performs this automatically.
+2. **Data.** Only after the app's PVCs exist, volumes are reverted:
+   - a **file copy** is extracted into its PVC by a helper pod;
+   - a **CSI snapshot** is restored into a temporary PVC, copied into the app's
+     existing PVC, and the temporary claim is deleted. This keeps the source
+     volume (and the snapshot) intact; deleting the app PVC instead would delete
+     Longhorn's source volume.
+   - Workloads that mount the volume are scaled to zero first and started
+     afterwards. A DaemonSet, running Job or bare pod blocks the volume rather
+     than writing under a live app.
+   - CLI: `--data`; API: `"data": true`; Console: the data checkbox.
 
-   ```bash
-   # in the console pod, or from the host with the same config
-   umkim-thin backup restore umkim-thin-20261102T030000Z.tar.gz --apps
-   ```
+```bash
+# in the console pod, or from the host with the same config
+umkim-thin backup restore umkim-thin-20261102T030000Z.tar.gz --apps --data --confirm
+```
 
-   `--apps` reinstalls the catalog apps from the archive that are missing, at the
-   chart version they had. The restore always writes a **safety archive** of the
-   current state first, so a wrong archive can be undone by restoring that one.
+Every restore writes a **safety archive** of the current state first, so a wrong
+archive can be undone by restoring that one. For a platform archive,
+`--platform` applies `platform/k8s-objects.yaml` with server-side apply. The full
+rebuild sequence is in [`disaster-recovery.md`](disaster-recovery.md).
 
-   Add **`--data`** to put the recorded volume copies back. Workloads that mount
-   a volume are scaled to zero, the copy is extracted into the PVC, and they are
-   started again; a workload that cannot be stopped (a DaemonSet, a Job, a bare
-   pod) blocks that volume instead of writing under a live app. For a platform
-   archive, **`--platform`** applies `platform/k8s-objects.yaml` with server-side
-   apply. Both require `--confirm`:
+### Snapshot-only backups and purged apps
 
-   ```bash
-   umkim-thin backup restore <platform> --data --platform --confirm
-   umkim-thin backup restore <data>     --data --apps --confirm
-   ```
+A `VolumeSnapshot` is namespaced with the app. Purging the app deletes the
+snapshot object, so a **snapshot-only** backup can only be restored while the
+app/PVC still exists (an in-place rollback). To restore a **purged app**, use
+`copy` or `both`: the file copy is portable and survives namespace deletion.
+The console reports this explicitly when a snapshot it recorded is no longer
+available.
 
-   In the console: **Backups → Restore** offers the same two checkboxes. The full
-   rebuild sequence is in [`disaster-recovery.md`](disaster-recovery.md).
+### Timeouts and storage
+
+- A restore that reinstalls apps or copies a large volume can take many minutes.
+  An external reverse proxy in front of the console must allow long reads (the
+  lab proxy uses `proxy_read_timeout 1800s`). The console's own HTTP write
+  timeout is 30 minutes.
+- File copies need free space on the selected target; a copy refuses to leave
+  less than 2 GiB. On HA the console PVC is only 2 GiB, so use a shared/NFS
+  target for full copies of large app volumes.
+- Copies are **crash-consistent**, not application-consistent: a running
+  database may write while it is copied. Stop the app for a clean copy.
 
 The console reads `secrets.yml` and the session key at startup; restart the
 console pod after a restore that changes them (`kubectl -n umkim-thin rollout

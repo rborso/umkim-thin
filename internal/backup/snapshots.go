@@ -178,13 +178,13 @@ func (m *Manager) backupVolumes(ctx context.Context, ts time.Time, sel *Selectio
 	var warns []string
 	var snaps []SnapshotRecord
 	snapshotted := map[string]bool{}
-	if mode == DataSnapshot || mode == DataAuto {
+	if mode == DataSnapshot || mode == DataAuto || mode == DataBoth {
 		class, classErr := m.snapshotClass()
 		if classErr != nil {
-			if mode == DataSnapshot {
+			if mode == DataSnapshot || mode == DataBoth {
 				warns = append(warns, "application data was not snapshotted: "+classErr.Error())
 			}
-			// auto: every volume falls through to the file copy below.
+			// auto/both: every volume falls through to the file copy below.
 		} else {
 			stamp := ts.Format("20060102T150405Z")
 			for _, p := range targets {
@@ -227,10 +227,12 @@ func (m *Manager) backupVolumes(ctx context.Context, ts time.Time, sel *Selectio
 	}
 
 	var data []DataRecord
-	if mode == DataCopy || mode == DataAuto {
+	if mode == DataCopy || mode == DataAuto || mode == DataBoth {
 		for _, p := range targets {
 			key := p.Namespace + "/" + p.Name
-			if snapshotted[key] {
+			// both keeps the snapshot *and* the portable file copy; auto only
+			// copies volumes it could not snapshot.
+			if mode != DataBoth && snapshotted[key] {
 				continue
 			}
 			rec := m.copyVolume(ctx, p.Namespace, p.Name, compression, archiveBase)

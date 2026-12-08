@@ -809,7 +809,8 @@ func backupCmd(dir string, args []string) error {
                              show or change automatic backups
   verify <name>              recompute every checksum
   restore <name> [--apps] [--data] [--platform] [--confirm]
-                             restore state; --data puts volume copies back,
+                             restore state; --apps reinstalls missing apps from
+                             archived values, then --data reverts copies/snapshots;
                              --platform applies the object export
   prune [n]                  keep the newest n (default: the configured keep)
 
@@ -1120,6 +1121,24 @@ volumes. The console state is always archived whole: it is global and small.
 			return err
 		}
 		fmt.Printf("restored %d files; safety archive %s\n", len(rep.Restored), rep.SafetyArchive)
+		// Reinstall missing apps before touching volumes: a snapshot restore
+		// replaces the PVC and a file-copy restore extracts into it, so the app's
+		// claim has to exist first. The archived values keep the credentials and
+		// storage choices that match the archived data.
+		if *apps {
+			entries, err := catalog.Load(dir)
+			if err != nil {
+				return err
+			}
+			in := app.New(cfg)
+			names, err := reinstallAppsFromArchive(in, entries, mf, cfg.StateDir, func(f string, a ...any) {
+				fmt.Printf(f+"\n", a...)
+			})
+			if err != nil {
+				return err
+			}
+			rep.Reinstalled = names
+		}
 		if *data {
 			vols, err := m.RestoreVolumesSelected(context.Background(), args[1], volumes.values())
 			if err != nil {
@@ -1131,7 +1150,11 @@ volumes. The console state is always archived whole: it is global and small.
 				if v.Error != "" {
 					status = "failed: " + v.Error
 				}
-				fmt.Printf("  volume %s/%s: %s\n", v.Namespace, v.PVC, status)
+				method := v.Method
+				if method == "" {
+					method = "copy"
+				}
+				fmt.Printf("  volume %s/%s (%s): %s\n", v.Namespace, v.PVC, method, status)
 			}
 		}
 		if *platform {
@@ -1142,8 +1165,8 @@ volumes. The console state is always archived whole: it is global and small.
 			}
 			fmt.Printf("applied %d objects from the platform export\n", len(applied))
 		}
-		if len(rep.Snapshots) > 0 {
-			fmt.Printf("application data snapshots (create a PVC from them before reinstalling):\n")
+		if len(rep.Snapshots) > 0 && !*data {
+			fmt.Printf("application data snapshots (re-run with --data to restore them):\n")
 			for _, s := range rep.Snapshots {
 				if s.Snapshot == "" {
 					continue
@@ -1159,38 +1182,6 @@ volumes. The console state is always archived whole: it is global and small.
 				}
 				fmt.Printf("  %s/%s -> %s (%s)\n", d.Namespace, d.PVC, d.File, backup.HumanBytes(d.Size))
 			}
-		}
-		if !*apps {
-			return nil
-		}
-		entries, err := catalog.Load(dir)
-		if err != nil {
-			return err
-		}
-		byName := map[string]catalog.Entry{}
-		for _, e := range entries {
-			byName[e.Name] = e
-		}
-		in := app.New(cfg)
-		installed, err := in.List()
-		if err != nil {
-			return err
-		}
-		have := map[string]bool{}
-		for _, a := range installed {
-			have[a.Name] = true
-		}
-		for _, rec := range mf.Apps {
-			e, ok := byName[rec.Name]
-			if !ok || have[rec.Name] {
-				continue
-			}
-			fmt.Printf("reinstalling %s (chart %s)...\n", rec.Name, rec.ChartVersion)
-			res, err := in.Install(e, app.Options{ChartVersion: rec.ChartVersion, ConfirmBackup: true})
-			if err != nil {
-				return fmt.Errorf("reinstalling %s: %w", rec.Name, err)
-			}
-			fmt.Printf("  %s is back at chart %s\n", res.Name, res.Chart)
 		}
 		return nil
 	case "prune":

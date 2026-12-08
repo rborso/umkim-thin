@@ -18,6 +18,7 @@ const (
 	DataSnapshot = "snapshot" // CSI snapshots only; warn when unsupported
 	DataAuto     = "auto"     // snapshot where possible, file-copy the rest
 	DataCopy     = "copy"     // always file-copy the volume contents
+	DataBoth     = "both"     // snapshot and file-copy every volume (portable)
 )
 
 // Compression presets. "none" still uses the gzip container (so the .tar.gz
@@ -83,7 +84,7 @@ type Schedule struct {
 // before DataMode existed.
 func (s Schedule) Mode() string {
 	switch s.DataMode {
-	case DataOff, DataSnapshot, DataAuto, DataCopy:
+	case DataOff, DataSnapshot, DataAuto, DataCopy, DataBoth:
 		return s.DataMode
 	}
 	if s.Snapshots {
@@ -113,9 +114,9 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("keep must be zero or more")
 	}
 	switch s.DataMode {
-	case "", DataOff, DataSnapshot, DataAuto, DataCopy:
+	case "", DataOff, DataSnapshot, DataAuto, DataCopy, DataBoth:
 	default:
-		return fmt.Errorf("unknown data mode %q (use off, snapshot, auto or copy)", s.DataMode)
+		return fmt.Errorf("unknown data mode %q (use off, snapshot, auto, copy or both)", s.DataMode)
 	}
 	switch strings.ToLower(strings.TrimSpace(s.Compression)) {
 	case "", CompressionNone, CompressionFastest, CompressionDefault, CompressionBest:

@@ -304,6 +304,11 @@ type Options struct {
 	Certificate map[string]string
 	CertSecret  map[string]string
 
+	// RestoreValues replaces the catalog-rendered values with the exact Helm
+	// values recorded in a backup. It is how a missing app is reinstalled with
+	// the credentials and storage choices it had when its data was archived.
+	RestoreValues map[string]any
+
 	// ChartVersion selects a published chart version; empty uses the catalog
 	// stable default. Upgrade requires an explicit version and backup
 	// confirmation unless SkipBackup is set.
@@ -861,6 +866,12 @@ func (in *Installer) Install(e catalog.Entry, opts Options) (Result, error) {
 	}
 
 	values := in.renderValues(e, ctx)
+	if opts.RestoreValues != nil {
+		// Restore keeps the archived credentials, storage choices and app
+		// settings. Site-side values (OIDC client, host aliases) are overwritten
+		// below with the current platform's values.
+		values = deepCopyValue(opts.RestoreValues).(map[string]any)
+	}
 	if opts.Language != "" {
 		switch e.Name {
 		case "nextcloud":

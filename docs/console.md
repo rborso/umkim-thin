@@ -586,12 +586,12 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/backups` | schedule, targets (with free space), retention/compression and the archives with their manifests and whole-backup `totalBytes` |
 | GET | `/api/backups/scope` | the apps and volumes a selective backup can include |
 | POST | `/api/backups/targets` | `{name}`; creates and write-probes `/backups/<name>` below the mounted root, refuses on HA without a shared root |
-| PUT | `/api/backups/schedule` | `{enabled,interval,keep,dataMode,compression,target}` (`dataMode`: off, snapshot, auto, copy; `compression`: none, fastest, default, best; `target`: a path from GET); saves the schedule and applies it without a restart |
+| PUT | `/api/backups/schedule` | `{enabled,interval,keep,dataMode,compression,target}` (`dataMode`: off, snapshot, auto, copy, both; `compression`: none, fastest, default, best; `target`: a path from GET); saves the schedule and applies it without a restart |
 | POST | `/api/backups` | write a data backup now; `{"apps":["immich"],"volumes":["immich/immich-data"]}` narrows it, an empty body or `{"all":true}` is a full backup |
 | POST | `/api/backups/platform` | write a platform backup (cluster objects, console/host state, identity/Traefik volumes) |
 | GET | `/api/backups/{name}/download` | the archive itself |
 | GET | `/api/backups/{name}/data?volume=ns/pvc` | one volume file copy (when the storage cannot snapshot) |
-| POST | `/api/backups/{name}/restore` | `{confirm:true,data,platform}`; restores state and seed after writing a safety archive; `data` extracts the volume copies (stops workloads), `platform` applies the object export |
+| POST | `/api/backups/{name}/restore` | `{confirm:true,data,apps,platform}`; restores state and seed after writing a safety archive. `apps` defaults to true and reinstalls missing releases from archived values before data. `data` extracts file copies **or restores a CSI snapshot** (stops workloads), `platform` applies the object export |
 | DELETE | `/api/backups/targets/{name}` | remove an empty, unselected target below the backup root; never recursive |
 | POST | `/api/backups/{name}/verify` | re-hash the archive and its sidecar copies; `{ok,error,archive}` (no mutation) |
 | POST | `/api/backups/prune` | `{keep,confirm:true}`; keep the newest N and delete the rest, 0 keeps everything |

@@ -48,6 +48,12 @@ func (f *fakeCluster) run(name, stdin string, args ...string) (string, error) {
 			return "", os.ErrNotExist
 		}
 		return `{"items":[{"metadata":{"name":"` + f.class + `"}}]}`, nil
+	case strings.Contains(joined, "get pvc") && !strings.Contains(joined, "-A") && strings.Contains(joined, "-o json"):
+		return `{"spec":{"storageClassName":"longhorn-rwo","accessModes":["ReadWriteOnce"],"volumeMode":"Filesystem","resources":{"requests":{"storage":"1Gi"}}}}`, nil
+	case strings.Contains(joined, "delete pvc"):
+		return "", nil
+	case strings.Contains(joined, "wait --for=jsonpath"):
+		return "", nil
 	case strings.Contains(joined, "get pvc -A"):
 		var items []string
 		for _, p := range f.pvcs {
@@ -1369,5 +1375,53 @@ func TestApplyPlatformSkipsItsOwnDeployment(t *testing.T) {
 	}
 	if !strings.Contains(f.appliedObjects, "identity-reader") {
 		t.Fatal("an unrelated ClusterRole was dropped")
+	}
+}
+
+func TestRestoreVolumesFromSnapshot(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	f := &fakeCluster{class: "longhorn-snapshot", pvcs: []string{"gitea/gitea-data"}}
+	m.cfg.Run = f.run
+	m.cfg.RunStream = f.stream
+	m.cfg.RunStreamIn = f.streamIn
+	m.cfg.Schedule = NewScheduleStore("", Schedule{DataMode: DataSnapshot, Keep: 7})
+	a, err := m.CreateSelected(context.Background(), "snapshot", &Selection{Volumes: []string{"gitea/gitea-data"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Snapshots != 1 || a.Data != 0 {
+		t.Fatalf("archive = %+v, want one snapshot and no file copy", a)
+	}
+	vols, err := m.RestoreVolumes(context.Background(), a.Name)
+	if err != nil {
+		t.Fatalf("RestoreVolumes: %v", err)
+	}
+	if len(vols) != 1 || !vols[0].Restored || vols[0].Method != "snapshot" || vols[0].Snapshot == "" {
+		t.Fatalf("volumes = %+v, want a snapshot restore", vols)
+	}
+	var applied string
+	for _, doc := range f.applied {
+		if strings.Contains(doc, "dataSource") {
+			applied = doc
+		}
+	}
+	if !strings.Contains(applied, "name: "+vols[0].Snapshot) || !strings.Contains(applied, "kind: VolumeSnapshot") {
+		t.Fatalf("snapshot restore YAML = %q", applied)
+	}
+}
+
+func TestBothModeKeepsSnapshotAndFileCopy(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	f := &fakeCluster{class: "longhorn-snapshot", pvcs: []string{"gitea/gitea-data"}}
+	m.cfg.Run = f.run
+	m.cfg.RunStream = f.stream
+	m.cfg.RunStreamIn = f.streamIn
+	m.cfg.Schedule = NewScheduleStore("", Schedule{DataMode: DataBoth, Keep: 7})
+	a, err := m.CreateSelected(context.Background(), "both", &Selection{Volumes: []string{"gitea/gitea-data"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Snapshots != 1 || a.Data != 1 {
+		t.Fatalf("archive = %+v, want a snapshot and a file copy", a)
 	}
 }

@@ -2,16 +2,14 @@
 //
 // A backup is one gzipped tar archive with a manifest: the console's own state
 // (invites, app state, WireGuard peers, per-app Helm values), the installer
-// seed (secrets, identity values), the installed app inventory, and — when the
-// cluster has a CSI snapshot class — a VolumeSnapshot per application PVC.
+// seed (secrets, identity values), the installed app inventory, and application
+// volume data as a CSI VolumeSnapshot and/or a full file copy. A platform
+// backup is the separate cluster/identity archive.
 //
-// It deliberately does not copy application PVC data itself. Mounting every
-// app volume to read it would fight the running workloads and their access
-// modes; the snapshot is the data half, the archive is the metadata half.
-//
-// Restore is two-step on purpose: it first writes a safety archive of the
-// current state, then puts the archived state back. Application data comes back
-// from the snapshots, which the console reports but does not silently apply.
+// Restore writes a safety archive first, puts the archived state back, then
+// reinstalls missing apps from their archived values and reverts volume data.
+// Snapshot data is copied into the app's existing PVC through a temporary claim;
+// deleting the app PVC would delete Longhorn's source volume and the snapshot.
 package backup
 
 import (
@@ -266,8 +264,12 @@ type VolumeRestore struct {
 	Namespace string `json:"namespace"`
 	PVC       string `json:"pvc"`
 	File      string `json:"file,omitempty"`
-	Restored  bool   `json:"restored,omitempty"`
-	Error     string `json:"error,omitempty"`
+	// Snapshot is the CSI snapshot used when no file copy was recorded.
+	Snapshot string `json:"snapshot,omitempty"`
+	// Method is "copy" or "snapshot".
+	Method   string `json:"method,omitempty"`
+	Restored bool   `json:"restored,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // RestoreReport says what a restore did.
@@ -278,8 +280,11 @@ type RestoreReport struct {
 	Snapshots     []SnapshotRecord `json:"snapshots,omitempty"`
 	// Platform marks a platform archive.
 	Platform bool `json:"platform,omitempty"`
-	// Volumes is the outcome of --data (the volume copies put back).
+	// Volumes is the outcome of --data (the volume copies or snapshots put back).
 	Volumes []VolumeRestore `json:"volumes,omitempty"`
+	// Reinstalled lists the catalog apps the restore brought back from the
+	// archived values when they were missing.
+	Reinstalled []string `json:"reinstalled,omitempty"`
 	// Applied lists the object kinds a platform restore applied.
 	Applied []string `json:"applied,omitempty"`
 	// Data lists the volume file copies; the operator extracts them into a

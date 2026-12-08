@@ -10,7 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -49,35 +52,258 @@ func (m *Manager) RestoreVolumesSelected(ctx context.Context, name string, only 
 	for _, v := range only {
 		want[v] = true
 	}
-	out := make([]VolumeRestore, 0, len(mf.Data))
-	for _, d := range mf.Data {
-		if len(want) > 0 && !want[d.Namespace+"/"+d.PVC] {
+
+	type candidate struct {
+		namespace, pvc string
+		data           *DataRecord
+		snapshot       *SnapshotRecord
+	}
+	byKey := map[string]*candidate{}
+	for i := range mf.Data {
+		d := &mf.Data[i]
+		key := d.Namespace + "/" + d.PVC
+		c := byKey[key]
+		if c == nil {
+			c = &candidate{namespace: d.Namespace, pvc: d.PVC}
+			byKey[key] = c
+		}
+		c.data = d
+	}
+	for i := range mf.Snapshots {
+		snap := &mf.Snapshots[i]
+		key := snap.Namespace + "/" + snap.PVC
+		c := byKey[key]
+		if c == nil {
+			c = &candidate{namespace: snap.Namespace, pvc: snap.PVC}
+			byKey[key] = c
+		}
+		// Prefer the newest ready snapshot if the manifest ever carries more
+		// than one for a volume (a retried backup).
+		if snap.Snapshot != "" && snap.Error == "" && snap.Ready {
+			c.snapshot = snap
+		} else if c.snapshot == nil {
+			c.snapshot = snap
+		}
+	}
+
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	out := make([]VolumeRestore, 0, len(keys))
+	for _, key := range keys {
+		c := byKey[key]
+		if len(want) > 0 && !want[key] {
 			continue
 		}
-		if d.File == "" || d.Error != "" {
-			reason := d.Error
-			if reason == "" {
-				reason = "no file copy was recorded"
-			}
-			out = append(out, VolumeRestore{Namespace: d.Namespace, PVC: d.PVC, File: d.File, Error: reason})
+		if c.data != nil && c.data.File != "" && c.data.Error == "" {
+			rec := m.restoreCopy(ctx, *c.data)
+			out = append(out, rec)
 			continue
 		}
-		refs, blocked := m.stopForPVC(ctx, d.Namespace, d.PVC)
-		if blocked != "" {
-			out = append(out, VolumeRestore{Namespace: d.Namespace, PVC: d.PVC, File: d.File, Error: blocked})
+		if c.snapshot != nil && c.snapshot.Snapshot != "" && c.snapshot.Error == "" && c.snapshot.Ready {
+			out = append(out, m.restoreSnapshot(ctx, *c.snapshot))
 			continue
 		}
-		rec := m.restoreVolume(ctx, d)
-		// A large copy over the exec stream can hit a transient API/stream
-		// timeout. The volume is still stopped and the helper is disposable, so
-		// one clean retry is safe and saves the whole restore.
-		if rec.Error != "" && transientRestoreError(rec.Error) {
-			rec = m.restoreVolume(ctx, d)
+		reason := "no file copy or ready snapshot was recorded"
+		if c.data != nil && c.data.Error != "" {
+			reason = c.data.Error
+		} else if c.snapshot != nil && c.snapshot.Error != "" {
+			reason = c.snapshot.Error
+		} else if c.snapshot != nil && c.snapshot.Snapshot != "" && !c.snapshot.Ready {
+			reason = "the snapshot was not ready when the backup finished"
 		}
-		m.startWorkloads(ctx, refs)
+		rec := VolumeRestore{Namespace: c.namespace, PVC: c.pvc, Error: reason}
+		if c.data != nil {
+			rec.File = c.data.File
+		}
+		if c.snapshot != nil {
+			rec.Snapshot = c.snapshot.Snapshot
+		}
 		out = append(out, rec)
 	}
 	return out, nil
+}
+
+// restoreCopy streams one sidecar copy into its PVC through a read-write
+// helper pod. tar runs as root so the archived owners are restored.
+func (m *Manager) restoreCopy(ctx context.Context, d DataRecord) VolumeRestore {
+	refs, blocked := m.stopForPVC(ctx, d.Namespace, d.PVC)
+	if blocked != "" {
+		return VolumeRestore{Namespace: d.Namespace, PVC: d.PVC, File: d.File, Method: "copy", Error: blocked}
+	}
+	defer m.startWorkloads(ctx, refs)
+	rec := m.restoreVolume(ctx, d)
+	rec.Method = "copy"
+	return rec
+}
+
+// restoreSnapshot restores a ready VolumeSnapshot by creating a temporary PVC
+// from it, copying the data into the app's existing PVC, then deleting the
+// temporary claim. Deleting the app PVC instead would delete Longhorn's source
+// volume (reclaim=Delete) and invalidate the snapshot it came from.
+func (m *Manager) restoreSnapshot(ctx context.Context, s SnapshotRecord) VolumeRestore {
+	rec := VolumeRestore{Namespace: s.Namespace, PVC: s.PVC, Snapshot: s.Snapshot, Method: "snapshot"}
+	if m.cfg.HelperImage == "" {
+		rec.Error = "no helper image configured (set UMKIM_THIN_CONSOLE_IMAGE)"
+		return rec
+	}
+	refs, blocked := m.stopForPVC(ctx, s.Namespace, s.PVC)
+	if blocked != "" {
+		rec.Error = blocked
+		return rec
+	}
+	defer m.startWorkloads(ctx, refs)
+
+	out, err := m.cfg.Run(m.cfg.Kubectl, "", "--kubeconfig", m.cfg.Kubeconfig,
+		"-n", s.Namespace, "get", "pvc", s.PVC, "-o", "json")
+	if err != nil {
+		rec.Error = "the PVC is missing; reinstall the app before restoring its data: " + shortErr(err)
+		return rec
+	}
+	var pvc struct {
+		Spec struct {
+			StorageClassName *string  `json:"storageClassName"`
+			AccessModes      []string `json:"accessModes"`
+			VolumeMode       *string  `json:"volumeMode"`
+			Resources        struct {
+				Requests map[string]string `json:"requests"`
+			} `json:"resources"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(out), &pvc); err != nil {
+		rec.Error = "reading the PVC spec: " + shortErr(err)
+		return rec
+	}
+	size := pvc.Spec.Resources.Requests["storage"]
+	if size == "" {
+		size = "1Gi"
+	}
+	if s.SizeBytes > quantityBytes(size) {
+		size = strconv.FormatInt(s.SizeBytes, 10)
+	}
+	modes := pvc.Spec.AccessModes
+	if len(modes) == 0 {
+		modes = []string{"ReadWriteOnce"}
+	}
+	temp := snapshotTempPVC(s.PVC)
+	pod := helperPodName(s.Namespace, s.PVC+"-snap")
+
+	// Temporary claim from the snapshot. The helper pod mounts it, which also
+	// acts as the first consumer for WaitForFirstConsumer classes.
+	var b strings.Builder
+	fmt.Fprintf(&b, "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: %s\n  namespace: %s\n", yamlString(temp), yamlString(s.Namespace))
+	b.WriteString("spec:\n  accessModes:\n")
+	for _, mode := range modes {
+		fmt.Fprintf(&b, "  - %s\n", yamlString(mode))
+	}
+	if pvc.Spec.StorageClassName != nil {
+		fmt.Fprintf(&b, "  storageClassName: %s\n", yamlString(*pvc.Spec.StorageClassName))
+	}
+	if pvc.Spec.VolumeMode != nil {
+		fmt.Fprintf(&b, "  volumeMode: %s\n", yamlString(*pvc.Spec.VolumeMode))
+	}
+	fmt.Fprintf(&b, "  resources:\n    requests:\n      storage: %s\n", yamlString(size))
+	fmt.Fprintf(&b, "  dataSource:\n    apiGroup: snapshot.storage.k8s.io\n    kind: VolumeSnapshot\n    name: %s\n", yamlString(s.Snapshot))
+
+	m.deleteHelperPod(s.Namespace, pod)
+	_, _ = m.cfg.Run(m.cfg.Kubectl, "", "--kubeconfig", m.cfg.Kubeconfig,
+		"-n", s.Namespace, "delete", "pvc", temp, "--wait=true", "--ignore-not-found", "--timeout=120s")
+	if _, err := m.cfg.Run(m.cfg.Kubectl, b.String(), "--kubeconfig", m.cfg.Kubeconfig, "apply", "-f", "-"); err != nil {
+		rec.Error = "creating the temporary PVC from the snapshot: " + shortErr(err)
+		return rec
+	}
+	defer func() {
+		m.deleteHelperPod(s.Namespace, pod)
+		_, _ = m.cfg.Run(m.cfg.Kubectl, "", "--kubeconfig", m.cfg.Kubeconfig,
+			"-n", s.Namespace, "delete", "pvc", temp, "--wait=true", "--ignore-not-found", "--timeout=120s")
+	}()
+
+	doc := snapshotRestorePodYAML(pod, s.Namespace, s.PVC, temp, m.cfg.HelperImage)
+	if _, err := m.cfg.Run(m.cfg.Kubectl, doc, "--kubeconfig", m.cfg.Kubeconfig, "apply", "-f", "-"); err != nil {
+		rec.Error = "creating the snapshot restore helper: " + shortErr(err)
+		return rec
+	}
+	if _, err := m.cfg.Run(m.cfg.Kubectl, "", "--kubeconfig", m.cfg.Kubeconfig,
+		"-n", s.Namespace, "wait", "--for=jsonpath={.status.phase}=Succeeded", "pod/"+pod, "--timeout=3600s"); err != nil {
+		rec.Error = "copying the snapshot into the PVC: " + shortErr(err)
+		return rec
+	}
+	rec.Restored = true
+	return rec
+}
+
+// snapshotTempPVC is a bounded, unique temporary claim name.
+func snapshotTempPVC(pvc string) string {
+	name := fmt.Sprintf("%s-snap-%d", pvc, time.Now().Unix())
+	if len(name) > 63 {
+		// Leave a short stable suffix while keeping the app PVC recognisable.
+		name = name[:54] + name[len(name)-9:]
+	}
+	return name
+}
+
+// snapshotRestorePodYAML copies the temporary snapshot claim into the app's
+// claim. Both claims are mounted in one disposable root pod; the app workloads
+// are stopped before it starts.
+func snapshotRestorePodYAML(name, namespace, pvc, tempPVC, image string) string {
+	return fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+    app.kubernetes.io/managed-by: umkim-thin
+    umkim-thin/backup: "true"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: copy
+      image: %q
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-c", "tar -C /snapshot -cf - . | tar -C /data -xf -"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsUser: 0
+        runAsGroup: 0
+      volumeMounts:
+        - name: snapshot
+          mountPath: /snapshot
+          readOnly: true
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: snapshot
+      persistentVolumeClaim:
+        claimName: %s
+        readOnly: true
+    - name: data
+      persistentVolumeClaim:
+        claimName: %s
+`, name, namespace, image, tempPVC, pvc)
+}
+
+// yamlString renders a scalar safely for the small PVC manifest above.
+func yamlString(s string) string {
+	if s == "" {
+		return `""`
+	}
+	if strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '-' || r == '_' || r == '.' || r == '/' || r == ':' ||
+			r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	}) == -1 {
+		return s
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 // transientRestoreError reports a stream/transport failure worth retrying.
