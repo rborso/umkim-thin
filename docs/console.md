@@ -48,19 +48,23 @@ The console is split into tabs so unrelated operations are not stacked on one
 page:
 
 - **Overview** — the getting-started checklist, the read-only **Diagnostics**
-  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn), the bounded
-  **History** card (audit + jobs) and the **Nodes and storage** card (nodes and
+  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn) with a
+  **Download support bundle** action, the bounded **History** card (audit + jobs,
+  persisted on the console volume) and the **Nodes and storage** card (nodes and
   Longhorn volumes), plus the live **Applications** view. The checklist marks the first app, invite and
   WireGuard client; it is a nudge, not a gate.
 - **Catalog** — installable apps with hostname, exposure, certificate and
   storage-class pickers, followed by the **Installed apps** management table
   (Helm releases from the catalog only; status, **Repair routes**, **Ops**
-  (logs/events/restart), uninstall/purge). Both
+  (logs/events/restart), **Storage** (inspect/grow each release PVC),
+  uninstall/purge). Both
   tables show the deployed application's licence, the chart licence and links
   to the upstream website/source; the install panel repeats those links and
   shows the full licence notice and any non-commercial warning.
-- **Access** — **Invitations**, **Login page appearance** and **WireGuard
-  clients**. The WireGuard panel shows the endpoint the generated configs dial
+- **Access** — **Invitations**, **Login page appearance**, **Secrets**
+  (read-only inventory of where credentials live and their age), **WireGuard
+  clients** and **Network settings** (the installer-supplied CIDRs/classes,
+  read-only). The WireGuard panel shows the endpoint the generated configs dial
   and whether the gateway is installed, and stores a write-only endpoint
   override in the console settings so a peer is never created against an unset
   endpoint. Same-URL trusted access is shown read-only. Login page appearance sets Authelia's
@@ -71,12 +75,17 @@ page:
   People table can toggle and whose lost device can be reset from the People
   actions. Turning it off records `mfa-excluded`, so the portal-enrolment
   reconcile does not re-add them. The home page offers the same opt-in to the
-  signed-in user; group changes take effect at the next login.
+  signed-in user; group changes take effect at the next login. General
+  directory CRUD stays intentionally restricted (invitations, MFA groups and
+  `ci-*` cleanup only).
 - **Storage** — local-host disks/RAID/NFS exports and external NFS
   StorageClasses; see [`storage.md`](storage.md).
 - **Certificates** — manual TLS certificates and the default wildcard, plus a
   **Public TLS status** card that resolves the public hosts, checks 80/443 from
-  the console pod and reports issuer/expiry; it does not force ACME renewal.
+  the console pod and reports issuer/expiry. Renewal is deliberately read-only:
+  Traefik owns `acme.json`, and deleting the wrong entry rotates every
+  certificate, so a force-renew is a proxy runbook action, not a console
+  button.
 - **Catalog** — the live entries plus **Upload catalog…**/**Refresh** (a catalog release can replace `/data/catalog` without a console image rebuild).
 - **Backups** — the editable automatic schedule, data mode, compression and target, **New target** (create + write probe), **Remove target** (empty, unselected targets only), the archives with whole-backup size, "Back up now" (data), "Platform backup", **Verify** (explicit checksum report), **Prune now** (keep the newest N; 0 keeps everything), and a restore dialog with optional volume/object restore
   (optionally narrowed to selected apps and volumes), download, restore
@@ -530,8 +539,14 @@ to poll; a long install or upgrade blocks the terminal instead.
   both guard it; the session cookie is `HttpOnly`, `Secure`, `SameSite=Lax`.
 - Mutating requests are same-origin; the JSON APIs are not CORS-enabled.
 - Values enter the cluster through `kubectl apply -f -` on stdin, never argv.
-- Privileged actions (install, uninstall, settings, setup) write one audit line
-  (user, action, app; no values).
+- Privileged actions (install, uninstall, settings, setup, volume expand) write
+  one audit line (user, action, app; no values). The audit trail and finished
+  jobs are appended to `audit.jsonl`/`jobs.jsonl` on the console PVC.
+- The **support bundle** is built server-side: status snapshots only, no Secret
+  object, kubeconfig or private key, and every payload is scrubbed of the
+  seed/app secret values before it is archived.
+- The **Secrets** card reports presence and age only; it never reads a value
+  into a response.
 - The builder is the only privileged workload:
   - dedicated namespace `umkim-thin-build`, the only one labelled
     `pod-security.kubernetes.io/enforce=privileged`;
@@ -592,11 +607,16 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/diagnostics` | read-only checks: API, DNS, TLS, SMTP, storage, backups, identity, nodes, Longhorn |
 | GET | `/api/tls` | public host DNS/HTTP-01/TLS status and issuer/expiry |
 | GET | `/api/cluster` | nodes, roles/version/IP and Longhorn volume robustness |
-| GET | `/api/audit?limit=N` | bounded in-memory audit ring |
-| GET | `/api/jobs` | running and finished jobs (bounded history) |
+| GET | `/api/audit?limit=N&offset=M` | bounded audit ring, persisted JSONL; newest first |
+| GET | `/api/jobs` | running and finished jobs (bounded; finished jobs persisted) |
 | GET/PUT | `/api/wg/settings` | effective WireGuard endpoint; PUT stores the runtime override |
+| GET | `/api/secrets` | read-only credential inventory (presence/age/rotation note; never values) |
+| GET | `/api/settings/network` | read-only HA/CIDR/class/VPN settings; only the WG endpoint is editable |
+| POST | `/api/support-bundle` | build and download a redacted `tar.gz` of diagnostics, status and history |
 | GET | `/api/apps/{name}/release` | Helm metadata plus user-supplied values, with secret-looking values redacted |
-| GET | `/api/apps/{name}/storage` | render the chart and list its PVCs/classes/sizes |
+| GET | `/api/apps/{name}/storage` | render the chart and list its PVCs/classes/sizes (install plan) |
+| GET | `/api/apps/{name}/volumes` | live PVCs of an installed release: class, request/capacity, phase, expansion/resize state |
+| POST | `/api/apps/{name}/volumes/{pvc}/expand` | `{size,confirm:true}`; grows a claim when the class allows it; audits `volume-expand` |
 | GET | `/api/apps/{name}/plan` | render the chart's PVCs and workload containers |
 | POST | `/api/apps/{name}/validate` | preflight storage/resource fit for the same install options |
 | GET | `/api/apps/{name}/versions` | installed + available chart/app versions |
@@ -631,7 +651,10 @@ The console is a single cluster-mode Deployment in both single and HA:
   disk form but still offers **External NFS**;
 - external NFS exports are recorded on the console PVC as
   `/data/storage-external.yml` and managed through Helm, so they work on both
-  single and HA.
+  single and HA;
+- the audit trail and finished-job history are bounded rotated JSONL files
+  (`/data/audit.jsonl`, `/data/jobs.jsonl`), so a console restart does not clear
+  them.
 
 ## Configuration
 

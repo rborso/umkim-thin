@@ -1127,11 +1127,12 @@ func (in *Installer) Install(e catalog.Entry, opts Options) (Result, error) {
 // PersistentVolumes for unknown classes. An empty list means "unknown", and the
 // console warns rather than inventing a guarantee.
 type StorageClass struct {
-	Name         string   `json:"name"`
-	Default      bool     `json:"default"`
-	Provisioner  string   `json:"provisioner,omitempty"`
-	AccessModes  []string `json:"accessModes,omitempty"`
-	AccessSource string   `json:"accessSource,omitempty"` // observed | configured | known | unknown
+	Name           string   `json:"name"`
+	Default        bool     `json:"default"`
+	Provisioner    string   `json:"provisioner,omitempty"`
+	AllowExpansion bool     `json:"allowExpansion"`
+	AccessModes    []string `json:"accessModes,omitempty"`
+	AccessSource   string   `json:"accessSource,omitempty"` // observed | configured | known | unknown
 }
 
 // StorageClasses lists the cluster's StorageClasses with default/access-mode
@@ -1209,7 +1210,8 @@ func parseStorageClasses(out string) ([]StorageClass, error) {
 				Name        string            `json:"name"`
 				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
-			Provisioner string `json:"provisioner"`
+			Provisioner          string `json:"provisioner"`
+			AllowVolumeExpansion *bool  `json:"allowVolumeExpansion"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
@@ -1218,6 +1220,7 @@ func parseStorageClasses(out string) ([]StorageClass, error) {
 	classes := make([]StorageClass, 0, len(list.Items))
 	for _, c := range list.Items {
 		sc := StorageClass{Name: c.Metadata.Name, Provisioner: c.Provisioner}
+		sc.AllowExpansion = c.AllowVolumeExpansion != nil && *c.AllowVolumeExpansion
 		sc.Default = c.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
 			c.Metadata.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true"
 		classes = append(classes, sc)

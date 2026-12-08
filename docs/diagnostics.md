@@ -21,6 +21,22 @@ never sends email, and never returns credentials.
 `GET /api/diagnostics` caches the result for 60 seconds; `?refresh=1` runs it
 again. The UI's **Run checks** button always refreshes.
 
+## Support bundle
+
+**Download support bundle** (`POST /api/support-bundle`) builds a bounded
+`tar.gz` with the diagnostics result, cluster/TLS status, installed-app status,
+storage classes, sanitized settings, the retained audit/job JSONL and recent
+namespace events. It never includes a Secret, kubeconfig or private key, and the
+builder scrubs known seed/app secret values from every text payload before
+writing the archive. The bundle is capped at 16 MiB uncompressed.
+
+## History
+
+The audit trail and finished-job history are appended to
+`/data/audit.jsonl` and `/data/jobs.jsonl` (rotated, bounded) and primed back
+into the API at startup, so **Overview → History** survives a console restart.
+Values are still excluded from the audit detail by construction.
+
 ## Limits
 
 - DNS and TLS are tested from **inside the console pod**, not from an operator

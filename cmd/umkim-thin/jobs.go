@@ -3,10 +3,13 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"log"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/rborso/umkim-thin/internal/history"
 )
 
 // job tracks one background operation (an install or a bootstrap) so the
@@ -30,9 +33,41 @@ type jobStore struct {
 	order    []string
 	installs atomic.Int64
 	errors   atomic.Int64
+	persist  *history.Store
 }
 
-func newJobStore() *jobStore { return &jobStore{m: map[string]*job{}} }
+// newJobStore optionally persists finished jobs to the console volume. The
+// history is loaded here so /api/jobs still lists recent operations after a
+// console restart; a nil store keeps the old in-memory behavior (tests).
+func newJobStore(persist ...*history.Store) *jobStore {
+	s := &jobStore{m: map[string]*job{}}
+	if len(persist) > 0 && persist[0] != nil {
+		s.persist = persist[0]
+		s.loadHistory()
+	}
+	return s
+}
+
+func (s *jobStore) loadHistory() {
+	raw, err := s.persist.Tail(maxFinishedJobs * 2)
+	if err != nil {
+		log.Printf("jobs: cannot load history: %v", err)
+		return
+	}
+	for _, r := range raw {
+		var j job
+		if json.Unmarshal(r, &j) != nil || j.ID == "" || j.Finished == nil {
+			continue
+		}
+		if _, exists := s.m[j.ID]; exists {
+			continue
+		}
+		cp := j
+		s.m[j.ID] = &cp
+		s.order = append(s.order, j.ID)
+	}
+	s.evictFinishedLocked()
+}
 
 // start runs fn in the background. The progress callback appends to the job's
 // log (bounded) so a long install or build can be followed from the console.
@@ -65,7 +100,6 @@ func (s *jobStore) start(kind, name string, fn func(progress func(string)) (any,
 		result, err := fn(progress)
 		now := time.Now()
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		j.Finished = &now
 		j.Result = result
 		if err != nil {
@@ -76,6 +110,13 @@ func (s *jobStore) start(kind, name string, fn func(progress func(string)) (any,
 			j.Status = "done"
 		}
 		s.evictFinishedLocked()
+		snap := j.snapshot()
+		s.mu.Unlock()
+		if s.persist != nil {
+			if err := s.persist.Append(snap); err != nil {
+				log.Printf("jobs: cannot persist %s: %v", snap.ID, err)
+			}
+		}
 	}()
 	return snap
 }

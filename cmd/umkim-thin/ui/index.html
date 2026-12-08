@@ -298,7 +298,7 @@ try {
           <h2>Diagnostics</h2>
           <p class="sub">Read-only checks for the API, public DNS/TLS, SMTP, storage, backups, identity, nodes and Longhorn. Each check reports what to look at next.</p>
         </div>
-        <div><button id="diagnostics-run">Run checks</button> <span id="diagnostics-status" class="muted" role="status" aria-live="polite"></span></div>
+        <div><button id="diagnostics-run">Run checks</button> <button id="support-bundle">Download support bundle</button> <span id="diagnostics-status" class="muted" role="status" aria-live="polite"></span></div>
       </div>
       <div class="table-wrap">
         <table>
@@ -313,7 +313,7 @@ try {
         <div>
           <span class="eyebrow">Operations</span>
           <h2>History</h2>
-          <p class="sub">Recent console actions and background jobs. In-memory only: a console restart clears them.</p>
+          <p class="sub">Recent console actions and background jobs, persisted on the console volume (<code>audit.jsonl</code>, <code>jobs.jsonl</code>) so they survive a restart. The support bundle on the Diagnostics card includes the retained history.</p>
         </div>
         <div><button id="history-refresh">Refresh</button> <span id="history-status" class="muted" role="status" aria-live="polite"></span></div>
       </div>
@@ -492,6 +492,24 @@ try {
     <div class="card">
       <div class="card-head">
         <div>
+          <span class="eyebrow">Read-only inventory</span>
+          <h2>Secrets</h2>
+          <p class="sub">Where the platform's credentials live and how old this console's copy is. Values are never read into the page.</p>
+        </div>
+        <button type="button" id="secrets-refresh">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Secret</th><th>Location</th><th>Present</th><th>Age</th><th>Rotation</th><th>Note</th></tr></thead>
+          <tbody id="secrets"><tr><td colspan="6" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint" id="secrets-note">Rotation is a runbook action: most credentials must change on both sides at once. The console reports status only.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
           <span class="eyebrow">Connectivity</span>
           <h2>WireGuard clients</h2>
           <p class="sub">Create a peer and download its config. Optional; use it when you want a private path to the apps.</p>
@@ -520,6 +538,24 @@ try {
           <tbody id="wg-list"><tr><td colspan="4" class="muted">loading…</td></tr></tbody>
         </table>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Read-only</span>
+          <h2>Network settings</h2>
+          <p class="sub">The cluster/network values that came from the installer. The WireGuard endpoint above is the only one editable here.</p>
+        </div>
+        <button type="button" id="network-refresh">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Setting</th><th>Value</th></tr></thead>
+          <tbody id="network-settings"><tr><td colspan="2" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint" id="network-note"></p>
     </div>
   </section>
 
@@ -697,6 +733,7 @@ try {
         </table>
       </div>
       <p class="hint">Checks resolve the hostnames and dial 443/80. In external-proxy mode the console can check the proxy's internal listener when <code>UMKIM_THIN_EXTERNAL_PROXY_TLS_ADDR</code>/<code>_HTTP_ADDR</code> are set; otherwise it reports that the public path must be verified externally.</p>
+      <p class="hint"><strong>Renewal stays read-only here.</strong> Traefik owns <code>acme.json</code>; the console does not force-renew or delete entries, because removing the wrong entry rotates every certificate. Use the proxy/Traefik runbook if a certificate is missing or expired.</p>
     </div>
 
     <div class="card">
@@ -1011,6 +1048,24 @@ try {
   </div>
 </dialog>
 
+<dialog id="app-storage-dialog" class="modal" aria-labelledby="app-storage-title">
+  <form method="dialog" class="modal-head">
+    <h3 id="app-storage-title">App storage</h3>
+    <button value="close" aria-label="Close">Close</button>
+  </form>
+  <div class="modal-body">
+    <p id="app-storage-meta" class="muted"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Claim</th><th>StorageClass</th><th>Requested</th><th>Capacity</th><th>Phase</th><th>Resize</th><th></th></tr></thead>
+        <tbody id="app-storage-list"><tr><td colspan="7" class="muted">loading…</td></tr></tbody>
+      </table>
+    </div>
+    <p id="app-storage-status" class="hint" role="status" aria-live="polite"></p>
+    <p class="hint">Expanding patches only the claim's requested size. The StorageClass must allow expansion (Longhorn does; local-path does not), the new size must be larger, and the filesystem resize can stay pending until the workload restarts. Shrinking is refused.</p>
+  </div>
+</dialog>
+
 <script>
 const themeToggle = document.getElementById('theme-toggle');
 function applyTheme(theme) {
@@ -1054,7 +1109,7 @@ function activateTab(name, updateHash = true) {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   }
   if (name === 'backups') loadBackupScope();
-  if (name === 'access') { loadIdentitySettings(); loadPeople(); }
+  if (name === 'access') { loadIdentitySettings(); loadPeople(); loadSecrets(); loadNetwork(); }
   if (name === 'overview') loadHistory();
   if (name === 'certificates') loadTLS();
   if (name === 'overview') loadCluster();
@@ -2752,6 +2807,10 @@ async function loadInstalled() {
       ops.textContent = 'Ops';
       ops.title = 'Logs, events and restart';
       ops.onclick = () => openAppOps(a.name, 'logs');
+      const sv = document.createElement('button');
+      sv.textContent = 'Storage';
+      sv.title = 'Inspect and grow the release PVCs';
+      sv.onclick = () => openAppStorage(a.name);
       const rr = document.createElement('button');
       rr.textContent = 'Repair routes';
       rr.title = 'Republish the ingress/routes without running Helm';
@@ -2760,7 +2819,7 @@ async function loadInstalled() {
       un.textContent = 'Uninstall'; un.onclick = () => uninstall(a.name, false);
       const pg = document.createElement('button');
       pg.textContent = 'Purge'; pg.title = 'also delete the namespace, PVCs and bind Secret'; pg.onclick = () => uninstall(a.name, true);
-      td.append(st, document.createTextNode(' '), ops, document.createTextNode(' '), rr, document.createTextNode(' '), un, document.createTextNode(' '), pg);
+      td.append(st, document.createTextNode(' '), ops, document.createTextNode(' '), sv, document.createTextNode(' '), rr, document.createTextNode(' '), un, document.createTextNode(' '), pg);
       tr.appendChild(td); rows.appendChild(tr);
     }
   } catch (_) { rows.innerHTML = '<tr><td colspan="5">apps unavailable</td></tr>'; }
@@ -3044,6 +3103,155 @@ async function loadHistory() {
     status.textContent = `${(auditData.entries || []).length} action(s), ${list.length} job(s)`;
   } catch (err) {
     status.textContent = 'Not loaded: ' + String(err.message || err);
+  }
+}
+
+async function loadSecrets() {
+  const rows = document.getElementById('secrets');
+  const status = document.getElementById('secrets-note');
+  if (!rows) return;
+  status.textContent = 'loading…';
+  try {
+    const res = await fetch('/api/secrets', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    rows.innerHTML = '';
+    for (const item of data.items || []) {
+      const tr = document.createElement('tr');
+      const chip = item.present ? 'chip' : 'chip warn';
+      const age = item.ageDays === undefined ? '—' : item.ageDays + ' day(s)';
+      tr.innerHTML = `<td>${esc(item.name)}</td><td><code>${esc(item.location || '')}</code></td>` +
+        `<td><span class="${chip}">${item.present ? 'present' : 'missing'}</span></td>` +
+        `<td>${esc(age)}</td><td>${esc(item.rotate || '')}</td><td>${esc(item.note || '')}</td>`;
+      rows.appendChild(tr);
+    }
+    if (!(data.items || []).length) rows.innerHTML = '<tr><td colspan="6" class="muted">no inventory</td></tr>';
+    status.textContent = data.note || '';
+  } catch (err) {
+    rows.innerHTML = `<tr><td colspan="6" class="muted">${esc(String(err.message || err))}</td></tr>`;
+    status.textContent = '';
+  }
+}
+
+async function loadNetwork() {
+  const rows = document.getElementById('network-settings');
+  const note = document.getElementById('network-note');
+  if (!rows) return;
+  try {
+    const res = await fetch('/api/settings/network', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const d = await res.json();
+    const list = [
+      ['Mode', d.ha ? 'HA' : 'Single node'],
+      ['Virtual IP', d.virtualIP || '—'],
+      ['External TLS proxy', d.externalProxy ? 'yes' : 'no'],
+      ['Pod CIDR', d.podCIDR], ['Service CIDR', d.serviceCIDR], ['DNS service IP', d.dnsServiceIP],
+      ['Config storage class', d.configClass], ['Media storage class', d.mediaClass],
+      ['Media access mode', d.mediaAccessMode],
+      ['Trusted access', d.trustedAccessEnabled ? 'enabled' : 'disabled'],
+      ['Management access', d.trustedManagementEnabled ? 'enabled' : 'disabled'],
+      ['Management CIDRs', (d.trustedManagementCIDRs || []).join(', ') || '—'],
+      ['Management exclusions', (d.trustedManagementExcludeCIDRs || []).join(', ') || '—'],
+      ['VPN subnet', d.vpnSubnet], ['WireGuard endpoint', (d.wireguardEndpoint || '—') + (d.wireguardPort ? ':' + d.wireguardPort : '')],
+    ];
+    rows.innerHTML = '';
+    for (const [k, v] of list) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${esc(k)}</td><td><code>${esc(String(v ?? ''))}</code></td>`;
+      rows.appendChild(tr);
+    }
+    note.textContent = d.note || '';
+  } catch (err) {
+    rows.innerHTML = `<tr><td colspan="2" class="muted">${esc(String(err.message || err))}</td></tr>`;
+  }
+}
+
+let APP_STORAGE = null;
+
+async function openAppStorage(name) {
+  const dialog = document.getElementById('app-storage-dialog');
+  const title = document.getElementById('app-storage-title');
+  const meta = document.getElementById('app-storage-meta');
+  const rows = document.getElementById('app-storage-list');
+  const status = document.getElementById('app-storage-status');
+  APP_STORAGE = { name };
+  title.textContent = `Storage — ${name}`;
+  meta.textContent = 'loading…';
+  status.textContent = '';
+  if (!dialog.open) dialog.showModal();
+  try {
+    const res = await fetch(`/api/apps/${encodeURIComponent(name)}/volumes`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    APP_STORAGE.namespace = data.namespace;
+    meta.textContent = `namespace ${data.namespace}`;
+    rows.innerHTML = '';
+    for (const v of data.volumes || []) {
+      const tr = document.createElement('tr');
+      const resize = v.resizePending
+        ? `<span class="chip warn">${esc(v.resizeError || 'resize pending')}</span>`
+        : (v.allowExpansion ? '<span class="chip">allowed</span>' : '<span class="chip err">not supported</span>');
+      tr.innerHTML = `<td><code>${esc(v.name)}</code></td><td>${esc(v.storageClass || '—')}</td>` +
+        `<td>${esc(v.requested || '—')}</td><td>${esc(v.capacity || '—')}</td>` +
+        `<td>${esc(v.phase || '—')}</td><td>${resize}</td>`;
+      const td = document.createElement('td');
+      if (v.allowExpansion) {
+        const b = document.createElement('button');
+        b.textContent = 'Expand';
+        b.onclick = () => expandAppVolume(v.name, v.requested);
+        td.appendChild(b);
+      }
+      tr.appendChild(td);
+      rows.appendChild(tr);
+    }
+    if (!(data.volumes || []).length) rows.innerHTML = '<tr><td colspan="7" class="muted">this release has no claims</td></tr>';
+  } catch (err) {
+    meta.textContent = '';
+    rows.innerHTML = `<tr><td colspan="7" class="muted">${esc(String(err.message || err))}</td></tr>`;
+  }
+}
+
+async function expandAppVolume(pvc, current) {
+  if (!APP_STORAGE) return;
+  const size = prompt(`New size for ${pvc} (current request ${current || 'unknown'}). Use a Kubernetes quantity such as 8Gi.`, '');
+  if (!size) return;
+  if (!confirm(`Expand ${pvc} to ${size}? This patches the claim; the filesystem resize may need a workload restart.`)) return;
+  const status = document.getElementById('app-storage-status');
+  status.textContent = 'expanding…';
+  try {
+    const res = await fetch(`/api/apps/${encodeURIComponent(APP_STORAGE.name)}/volumes/${encodeURIComponent(pvc)}/expand`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ size: size.trim(), confirm: true }),
+    });
+    if (!res.ok) throw new Error(await responseError(res));
+    status.textContent = 'expansion requested; re-checking the claim…';
+    await openAppStorage(APP_STORAGE.name);
+  } catch (err) {
+    status.textContent = 'Expand failed: ' + String(err.message || err);
+  }
+}
+
+async function downloadSupportBundle() {
+  const status = document.getElementById('diagnostics-status');
+  status.textContent = 'building support bundle…';
+  try {
+    const res = await fetch('/api/support-bundle', { method: 'POST' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = match ? match[1] : 'umkim-thin-support.tar.gz';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    status.textContent = 'support bundle downloaded (' + Math.round(blob.size / 1024) + ' KiB)';
+  } catch (err) {
+    status.textContent = 'Support bundle failed: ' + String(err.message || err);
   }
 }
 
@@ -4687,6 +4895,9 @@ document.getElementById('app-ops-logs')?.addEventListener('click', () => appOpsA
 document.getElementById('app-ops-events')?.addEventListener('click', () => appOpsAction('events'));
 document.getElementById('app-ops-restart')?.addEventListener('click', () => appOpsAction('restart'));
 document.getElementById('diagnostics-run')?.addEventListener('click', loadDiagnostics);
+document.getElementById('support-bundle')?.addEventListener('click', downloadSupportBundle);
+document.getElementById('secrets-refresh')?.addEventListener('click', loadSecrets);
+document.getElementById('network-refresh')?.addEventListener('click', loadNetwork);
 document.getElementById('history-refresh')?.addEventListener('click', loadHistory);
 document.getElementById('tls-check')?.addEventListener('click', loadTLS);
 document.getElementById('cluster-refresh')?.addEventListener('click', loadCluster);

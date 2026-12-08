@@ -25,6 +25,7 @@ import (
 	"github.com/rborso/umkim-thin/internal/backup"
 	"github.com/rborso/umkim-thin/internal/catalog"
 	"github.com/rborso/umkim-thin/internal/cert"
+	"github.com/rborso/umkim-thin/internal/history"
 	"github.com/rborso/umkim-thin/internal/identity"
 	"github.com/rborso/umkim-thin/internal/storage"
 	"github.com/rborso/umkim-thin/internal/update"
@@ -251,7 +252,9 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		Kubectl:    cfg.Kubectl,
 		Kubeconfig: cfg.Kubeconfig,
 	})
-	jobs := newJobStore()
+	auditLog := history.New(filepath.Join(cfg.StateDir, "audit.jsonl"), auditMaxBytes, auditKeepFiles)
+	jobLog := history.New(filepath.Join(cfg.StateDir, "jobs.jsonl"), 4<<20, 4)
+	jobs := newJobStore(jobLog)
 	started := time.Now()
 
 	// The platform version ships inside the image; the catalog can be replaced
@@ -1521,7 +1524,8 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	registerMFAConsoleAPI(mux, directory, installer, auth)
 	registerAppOps(mux, installer, cat, cfg, auth)
 	registerDiagnostics(mux, installer, cfg, backups, mailStore.load)
-	registerAuditAPI(mux)
+	registerAuditAPI(mux, auditLog)
+	registerOps(mux, installer, cat, cfg, auth, jobs, auditLog, jobLog, backups, mailStore.load)
 	registerTLSAPI(mux, cfg)
 	registerClusterAPI(mux, cfg)
 	registerWGAPI(mux, cfg, auth)
