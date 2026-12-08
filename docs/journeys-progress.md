@@ -1,6 +1,6 @@
 # Journey execution tracker
 
-Status: **agreed scope complete + backup/restore hardened (2026-12-08)** — every catalog app except Servarr (manual) and WireGuard (out of scope) was installed, exercised on single and HA, and purged. Backup/restore now supports full copies, snapshots and whole-app restore; labs are at 0 apps.
+Status: **0.3.41 released (2026-12-08)** — every catalog app except Servarr (manual) and WireGuard (out of scope) was installed, exercised on single and HA, and purged. Backup/restore supports full copies, snapshots and whole-app restore. Both labs run `localhost/umkim-thin:0.3.41` and are at 0 apps.
 
 This file is the resumable record of the app-by-app journey implementation and
 lab verification. The plan itself is [`docs/journeys.md`](journeys.md); this file
@@ -234,6 +234,7 @@ Lab verification (console image `localhost/umkim-thin:dev`, latest build):
   proxies need the same allowance).
 - Test/debug residue (`z-actual-marker.spec.ts`, archives) removed; labs at 0
   apps; host pins/forwarder restored.
+- Released as **v0.3.41** (commits `c6bd7a5`, `bfc07f4`, `51413fa`, `53e0604`); both labs were upgraded to the release image and report `umkim-thin 0.3.41`.
 
 ## Test harness notes
 
