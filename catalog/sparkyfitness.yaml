@@ -29,6 +29,11 @@ route:
   mode: site
   host: "sparkyfitness.{{ .zone }}"
   requireAuth: true
+  # The Android/API-key client cannot carry a portal session. The app validates
+  # its own session or x-api-key on every endpoint, so the API surface bypasses
+  # the forward-auth exactly as the native client needs. The UI stays behind it.
+  publicPaths:
+    - "^/api/"
   exposure:
     default: authelia
     allowed: [authelia, vpn]
