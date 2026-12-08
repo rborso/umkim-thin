@@ -281,14 +281,19 @@ fails at the issuer with a 404.
 
 `umkim-thin backup verify <name>` recomputes every checksum and drains the gzip
 stream, so a truncated or flipped archive fails instead of restoring garbage.
-A restore refuses an archive that does not verify. `GET /api/backups` lists
-archives with their manifest; `GET /api/backups/<name>/download` returns the
-archive.
+The console's **Verify** action calls the same `Manager.Verify` through
+`POST /api/backups/<name>/verify` and reports the checksum result without
+restoring or mutating anything. A restore refuses an archive that does not
+verify. `GET /api/backups` lists archives with their manifest;
+`GET /api/backups/<name>/download` returns the archive.
 
 ## Retention and deletion
 
 `KEEP` applies to archives; deleting an archive also deletes the snapshots it
-recorded (best effort). Snapshots are named
+recorded (best effort). The automatic schedule prunes to KEEP after a run; the
+console's **Prune now** (`POST /api/backups/prune`) applies the same retention
+immediately. `keep: 0` means keep everything, matching the schedule. Snapshots
+are named
 `ut-<timestamp>-<pvc>-<hash>`, so they are identifiable without the archive.
 
 ## Limitations

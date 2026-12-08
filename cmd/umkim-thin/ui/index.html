@@ -294,6 +294,23 @@ try {
     <div class="card">
       <div class="card-head">
         <div>
+          <span class="eyebrow">Health</span>
+          <h2>Diagnostics</h2>
+          <p class="sub">Read-only checks for the API, public DNS/TLS, SMTP, storage, backups, identity, nodes and Longhorn. Each check reports what to look at next.</p>
+        </div>
+        <div><button id="diagnostics-run">Run checks</button> <span id="diagnostics-status" class="muted" role="status" aria-live="polite"></span></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody id="diagnostics"><tr><td colspan="3" class="muted">not run yet</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
           <span class="eyebrow">Operations</span>
           <h2>Applications</h2>
           <p class="sub">Health, links and setup actions for installed apps, plus installs and upgrades in progress. When Mealie and SparkyFitness are both installed, <strong>Connect Mealie</strong> wires the recipe provider.</p>
@@ -465,9 +482,35 @@ try {
           <p class="sub">Test an SMTP provider from the platform. This does not enable password recovery or configure application mail.</p>
         </div>
       </div>
-      <p class="hint">Configure the <code>umkim-thin-smtp</code> Kubernetes Secret as described in the release's SMTP setup guide. The console never displays its credentials.</p>
+      <p class="hint">Write-only: the console stores the credentials in <code>umkim-thin-smtp</code> but never returns or displays them. Re-enter them to change the configuration.</p>
       <p id="email-config-state" class="muted" role="status">Not loaded</p>
-      <div class="row">
+      <form id="email-form" style="margin-top:.8rem">
+        <div class="row">
+          <label style="flex:1 1 20rem">SMTP URL
+            <input id="email-address" placeholder="submission://smtp.example.org:587" autocomplete="off" required>
+          </label>
+          <label style="flex:1 1 14rem">From
+            <input id="email-from" placeholder="sender@example.org" autocomplete="off" required>
+          </label>
+        </div>
+        <div class="row">
+          <label style="flex:1 1 14rem">Username
+            <input id="email-username" autocomplete="off" required>
+          </label>
+          <label style="flex:1 1 14rem">Password
+            <input id="email-password" type="password" autocomplete="new-password" required>
+          </label>
+          <label style="flex:1 1 14rem">Test recipient
+            <input id="email-test-recipient" placeholder="reader@example.org" autocomplete="off" required>
+          </label>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary">Save SMTP</button>
+          <button type="button" id="email-remove">Remove configuration</button>
+          <span id="email-form-status" class="muted" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+      <div class="row" style="margin-top:.8rem">
         <button type="button" class="primary" id="email-test" disabled>Send test email</button>
         <button type="button" id="email-refresh">Refresh</button>
         <span id="email-test-result" class="muted" role="status" aria-live="polite"></span>
@@ -649,6 +692,7 @@ try {
           <option value="best">best — smallest, slowest</option>
         </select></label>
         <button type="button" id="backup-schedule-save">Save</button>
+        <button type="button" id="backup-prune">Prune now</button>
         <span id="backup-schedule-status" class="muted" role="status" aria-live="polite"></span>
       </div>
       <p class="hint" id="backup-compression-hint">Compression applies to the metadata archive and volume file copies. <strong>none</strong> stores the tar without compressing (fastest CPU, largest files); <strong>fastest</strong> uses gzip level 1; <strong>default</strong> level 6; <strong>best</strong> level 9 (smallest files, most CPU).</p>
@@ -872,6 +916,27 @@ try {
       <p><strong>HA / provisioned cluster:</strong><br><code>git pull &amp;&amp; PROVISION_ENV=deploy/provision-ha.env ./deploy/provision.sh</code><br><span class="hint">On the jumphost, prefix the provisioner command with <code>CI_ON_JUMP=1</code>.</span></p>
       <p class="hint">Take a backup first (<code>sudo ./install.sh --backup</code> or a platform backup on the Backups tab). Turn the check off for an air-gapped install with <code>UMKIM_THIN_UPDATE_CHECK=false</code>.</p>
     </div>
+  </div>
+</dialog>
+
+<dialog id="app-ops-dialog" class="modal" aria-labelledby="app-ops-title">
+  <form method="dialog" class="modal-head">
+    <h3 id="app-ops-title">App operations</h3>
+    <button value="close" aria-label="Close">Close</button>
+  </form>
+  <div class="modal-body">
+    <p id="app-ops-meta" class="muted"></p>
+    <div class="row">
+      <label style="flex:1 1 16rem">Component
+        <select id="app-ops-component"></select>
+      </label>
+      <button type="button" id="app-ops-logs" class="primary">Load logs</button>
+      <button type="button" id="app-ops-events">Events</button>
+      <button type="button" id="app-ops-restart">Restart</button>
+    </div>
+    <pre id="app-ops-body" style="max-height:52vh;overflow:auto;white-space:pre-wrap;margin:.8rem 0 0;padding:.75rem;background:#f8fafc;border:1px solid var(--line);border-radius:.55rem;font-size:.82rem"></pre>
+    <p id="app-ops-status" class="hint" role="status" aria-live="polite"></p>
+    <p class="hint">Logs and events are scoped to this release's namespace and its listed workloads. Restart rolls a Deployment, StatefulSet or DaemonSet; it does not touch other releases.</p>
   </div>
 </dialog>
 
@@ -1475,6 +1540,11 @@ async function loadBackups() {
       restore.onclick = () => openRestore(a);
       td.appendChild(document.createTextNode(' '));
       td.appendChild(restore);
+      const verify = document.createElement('button');
+      verify.textContent = 'Verify';
+      verify.onclick = () => verifyBackup(a.name);
+      td.appendChild(document.createTextNode(' '));
+      td.appendChild(verify);
       const del = document.createElement('button');
       del.className = 'danger';
       del.textContent = 'Delete';
@@ -1729,6 +1799,52 @@ async function deleteBackup(name) {
     note(`deleted ${name}`, 'ok');
     await loadBackups();
   } catch (err) { note(String(err.message || err), 'err'); }
+}
+
+async function pruneBackups() {
+  const keep = Number(document.getElementById('backup-keep').value || 0);
+  if (!Number.isInteger(keep) || keep < 0) {
+    note('keep must be a non-negative integer', 'err');
+    return;
+  }
+  const message = keep === 0
+    ? 'Keep 0 means keep everything; no archives will be deleted. Continue?'
+    : `Delete all but the newest ${keep} archive(s), including their snapshots and file copies?`;
+  if (!confirm(message)) return;
+  try {
+    const res = await fetch('/api/backups/prune', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep, confirm: true }),
+    });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    note(keep === 0 ? 'nothing pruned (keep 0 means everything)' : `${data.removed.length} archive(s) removed`, 'ok');
+    await loadBackups();
+  } catch (err) {
+    note(String(err.message || err), 'err');
+  }
+}
+
+async function verifyBackup(name) {
+  note(`Verifying ${name}…`);
+  try {
+    const res = await fetch('/api/backups/' + encodeURIComponent(name) + '/verify', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!data.ok) {
+      note(`${name}: ${data.error || 'verification failed'}`, 'err');
+      return;
+    }
+    const a = data.archive || {};
+    const parts = [];
+    if (a.files) parts.push(`${a.files} files`);
+    if (a.snapshots) parts.push(`${a.snapshots} snapshots`);
+    if (a.data) parts.push(`${a.data} copies`);
+    note(`${name}: verified${parts.length ? ' (' + parts.join(', ') + ')' : ''}`, 'ok');
+  } catch (err) {
+    note(`verify ${name}: ${String(err.message || err)}`, 'err');
+  }
 }
 
 async function loadCatalog() {
@@ -2537,14 +2653,122 @@ async function loadInstalled() {
       const td = document.createElement('td');
       const st = document.createElement('button');
       st.textContent = 'Status'; st.onclick = () => showStatus(a.name);
+      const ops = document.createElement('button');
+      ops.textContent = 'Ops';
+      ops.title = 'Logs, events and restart';
+      ops.onclick = () => openAppOps(a.name, 'logs');
+      const rr = document.createElement('button');
+      rr.textContent = 'Repair routes';
+      rr.title = 'Republish the ingress/routes without running Helm';
+      rr.onclick = () => repairRoutes(a.name);
       const un = document.createElement('button');
       un.textContent = 'Uninstall'; un.onclick = () => uninstall(a.name, false);
       const pg = document.createElement('button');
       pg.textContent = 'Purge'; pg.title = 'also delete the namespace, PVCs and bind Secret'; pg.onclick = () => uninstall(a.name, true);
-      td.append(st, document.createTextNode(' '), un, document.createTextNode(' '), pg);
+      td.append(st, document.createTextNode(' '), ops, document.createTextNode(' '), rr, document.createTextNode(' '), un, document.createTextNode(' '), pg);
       tr.appendChild(td); rows.appendChild(tr);
     }
   } catch (_) { rows.innerHTML = '<tr><td colspan="5">apps unavailable</td></tr>'; }
+}
+
+let APP_OPS = null;
+
+async function openAppOps(name, action) {
+  const dialog = document.getElementById('app-ops-dialog');
+  const title = document.getElementById('app-ops-title');
+  const meta = document.getElementById('app-ops-meta');
+  const select = document.getElementById('app-ops-component');
+  const body = document.getElementById('app-ops-body');
+  const status = document.getElementById('app-ops-status');
+  try {
+    const st = await (await fetch('/api/apps/' + encodeURIComponent(name))).json();
+    APP_OPS = { name, status: st };
+    title.textContent = `Operations — ${name}`;
+    meta.textContent = `${st.namespace} · helm ${st.helmStatus} · ${st.ready ? 'ready' : 'not ready'}`;
+    select.innerHTML = '';
+    for (const c of st.components || []) {
+      const option = document.createElement('option');
+      option.value = c.kind + '/' + c.name;
+      option.textContent = `${c.kind} ${c.name} (${c.status})`;
+      select.appendChild(option);
+    }
+    body.textContent = '';
+    status.textContent = '';
+    if (!(st.components || []).length) {
+      status.textContent = 'No workloads are listed for this release.';
+    }
+    if (!dialog.open) dialog.showModal();
+    if ((st.components || []).length) await appOpsAction(action || 'logs');
+  } catch (err) {
+    status.textContent = String(err.message || err);
+    if (!dialog.open) dialog.showModal();
+  }
+}
+
+async function appOpsAction(action) {
+  if (!APP_OPS) return;
+  const name = APP_OPS.name;
+  const component = document.getElementById('app-ops-component').value;
+  const body = document.getElementById('app-ops-body');
+  const status = document.getElementById('app-ops-status');
+  if (action === 'restart') {
+    if (!component) { status.textContent = 'Select a component first.'; return; }
+    if (!confirm(`Restart ${component} in ${name}? The workload will briefly stop.`)) return;
+    body.textContent = 'Restarting…';
+    try {
+      const res = await fetch(`/api/apps/${encodeURIComponent(name)}/restart`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ component, confirm: true }),
+      });
+      if (!res.ok) throw new Error(await responseError(res));
+      status.textContent = 'Restart requested for ' + component + '. Watch Status/Applications for readiness.';
+      note(`restart requested: ${name} ${component}`, 'ok');
+      await loadInstalled();
+      await loadApplications();
+    } catch (err) {
+      status.textContent = 'Restart failed: ' + String(err.message || err);
+    }
+    return;
+  }
+  body.textContent = 'Loading…';
+  try {
+    if (action === 'events') {
+      const res = await fetch(`/api/apps/${encodeURIComponent(name)}/events`);
+      if (!res.ok) throw new Error(await responseError(res));
+      const data = await res.json();
+      const events = data.events || [];
+      body.textContent = events.length
+        ? events.map(e => `${e.time}  ${e.type || ''}  ${e.reason || ''}  ${e.object || ''} ×${e.count || 1}\n  ${e.message || ''}`).join('\n\n')
+        : 'No events in this namespace.';
+      status.textContent = `${events.length} event(s)` + (data.namespace ? ' in ' + data.namespace : '');
+    } else {
+      const query = component ? `?component=${encodeURIComponent(component)}&tail=200` : '?tail=200';
+      const res = await fetch(`/api/apps/${encodeURIComponent(name)}/logs${query}`);
+      if (!res.ok) throw new Error(await responseError(res));
+      const data = await res.json();
+      body.textContent = data.log || '(no log output)';
+      status.textContent = data.component ? 'Log: ' + data.component : '';
+    }
+  } catch (err) {
+    body.textContent = '';
+    status.textContent = 'Not loaded: ' + String(err.message || err);
+  }
+}
+
+async function repairRoutes(name) {
+  note(`republishing routes for ${name}…`);
+  try {
+    const res = await fetch('/api/apps/' + encodeURIComponent(name) + '/reconcile', { method: 'POST' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    const routes = (data.routes || []).map(h => 'https://' + h);
+    note(`routes repaired for ${name}${routes.length ? ': ' + routes.join(', ') : ''}`, 'ok');
+    await loadInstalled();
+    await loadApplications();
+  } catch (err) {
+    note(String(err.message || err), 'err');
+  }
 }
 
 async function uninstall(name, purge) {
@@ -2589,6 +2813,31 @@ function jobProgress(j) {
 }
 
 let lastApplicationRefresh = 0;
+
+async function loadDiagnostics() {
+  const rows = document.getElementById('diagnostics');
+  const status = document.getElementById('diagnostics-status');
+  if (!rows || !status) return;
+  status.textContent = 'running…';
+  rows.innerHTML = '<tr><td colspan="3" class="muted">running checks…</td></tr>';
+  try {
+    const res = await fetch('/api/diagnostics?refresh=1', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    rows.innerHTML = '';
+    for (const c of data.checks || []) {
+      const tr = document.createElement('tr');
+      const chipClass = c.status === 'fail' ? 'chip err' : c.status === 'warn' ? 'chip warn' : 'chip';
+      tr.innerHTML = `<td>${esc(c.name)}</td><td><span class="${chipClass}">${esc(c.status)}</span></td>` +
+        `<td>${esc(c.detail || '')}${c.hint ? `<br><span class="muted">${esc(c.hint)}</span>` : ''}</td>`;
+      rows.appendChild(tr);
+    }
+    status.textContent = data.at ? 'last ' + new Date(data.at).toLocaleTimeString() : '';
+  } catch (err) {
+    rows.innerHTML = `<tr><td colspan="3" class="muted">could not run checks: ${esc(String(err.message || err))}</td></tr>`;
+    status.textContent = '';
+  }
+}
 
 async function loadApplications() {
   const rows = document.getElementById('applications');
@@ -3543,15 +3792,23 @@ let emailConfigured = false;
 async function loadEmailStatus() {
   const status = document.getElementById('email-config-state');
   const test = document.getElementById('email-test');
+  const remove = document.getElementById('email-remove');
   emailConfigured = false;
   test.disabled = true;
+  if (remove) remove.disabled = true;
   try {
     const res = await fetch('/api/email');
     if (!res.ok) throw new Error(await responseError(res));
     const data = await res.json();
     emailConfigured = data.state === 'configured';
     if (emailConfigured) {
-      status.textContent = `From ${data.from} · test recipient ${data.testRecipient}`;
+      status.textContent = `Configured: ${data.from} · test recipient ${data.testRecipient}`;
+      const address = document.getElementById('email-address');
+      const from = document.getElementById('email-from');
+      const recipient = document.getElementById('email-test-recipient');
+      if (address && !address.matches(':focus')) address.value = data.address || '';
+      if (from && !from.matches(':focus')) from.value = data.from || '';
+      if (recipient && !recipient.matches(':focus')) recipient.value = data.testRecipient || '';
     } else {
       status.textContent = data.message || 'SMTP is not configured.';
     }
@@ -3559,6 +3816,56 @@ async function loadEmailStatus() {
     status.textContent = 'Could not load SMTP status: ' + String(err.message || err);
   } finally {
     test.disabled = !emailConfigured || emailTestInProgress;
+    if (remove) remove.disabled = !emailConfigured;
+  }
+}
+
+async function saveEmail(event) {
+  event.preventDefault();
+  const status = document.getElementById('email-form-status');
+  const form = document.getElementById('email-form');
+  const button = form?.querySelector('button[type="submit"]');
+  const payload = {
+    address: document.getElementById('email-address').value,
+    from: document.getElementById('email-from').value,
+    username: document.getElementById('email-username').value,
+    password: document.getElementById('email-password').value,
+    testRecipient: document.getElementById('email-test-recipient').value,
+  };
+  if (button) button.disabled = true;
+  status.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await responseError(res));
+    document.getElementById('email-password').value = '';
+    status.textContent = 'Saved. The credentials are stored write-only.';
+    await loadEmailStatus();
+  } catch (err) {
+    status.textContent = 'Not saved: ' + String(err.message || err);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function removeEmail() {
+  if (!confirm('Remove the SMTP configuration? Account recovery and test email will stop working.')) return;
+  const status = document.getElementById('email-form-status');
+  status.textContent = 'Removing…';
+  try {
+    const res = await fetch('/api/email', { method: 'DELETE' });
+    if (!res.ok) throw new Error(await responseError(res));
+    for (const id of ['email-address', 'email-from', 'email-username', 'email-password', 'email-test-recipient']) {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    }
+    status.textContent = 'Removed.';
+    await loadEmailStatus();
+  } catch (err) {
+    status.textContent = 'Not removed: ' + String(err.message || err);
   }
 }
 
@@ -4130,6 +4437,11 @@ document.getElementById('backup-apps-none').onclick = () => setBackupScopeAll('#
 document.getElementById('backup-vols-all').onclick = () => setBackupScopeAll('#backup-vols', true);
 document.getElementById('backup-vols-none').onclick = () => setBackupScopeAll('#backup-vols', false);
 document.getElementById('backup-schedule-save').onclick = saveBackupSchedule;
+document.getElementById('backup-prune').onclick = pruneBackups;
+document.getElementById('app-ops-logs')?.addEventListener('click', () => appOpsAction('logs'));
+document.getElementById('app-ops-events')?.addEventListener('click', () => appOpsAction('events'));
+document.getElementById('app-ops-restart')?.addEventListener('click', () => appOpsAction('restart'));
+document.getElementById('diagnostics-run')?.addEventListener('click', loadDiagnostics);
 document.getElementById('backup-target-add').onclick = addBackupTarget;
 document.getElementById('backup-target-name').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') addBackupTarget();
@@ -4141,6 +4453,8 @@ document.getElementById('authelia-theme-save').onclick = saveIdentitySettings;
 document.getElementById('email-test').onclick = testEmail;
 document.getElementById('people-refresh').onclick = loadPeople;
 document.getElementById('email-refresh').onclick = loadEmailStatus;
+document.getElementById('email-form')?.addEventListener('submit', saveEmail);
+document.getElementById('email-remove')?.addEventListener('click', removeEmail);
 document.getElementById('backup-auto').onchange = () => {
   document.getElementById('backup-interval').disabled = !document.getElementById('backup-auto').checked;
 };

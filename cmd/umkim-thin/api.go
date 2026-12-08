@@ -138,9 +138,11 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 	}
 
 	mux := http.NewServeMux()
-	registerAccountMail(mux, auth, func() (consoleMailDelivery, error) {
-		return loadConsoleMail(consoleMailConfigPath)
-	})
+	mailStore := &mailSecretStore{
+		kubectl: cfg.Kubectl, kubeconfig: cfg.Kubeconfig,
+		namespace: consoleNamespace(), name: "umkim-thin-smtp",
+	}
+	registerAccountMail(mux, auth, mailStore.load, mailStore)
 
 	mux.HandleFunc("GET /api/catalog", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, cat.Entries())
@@ -1227,6 +1229,57 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 			fmt.Sprintf("%d files, safety %s, data=%t platform=%t", len(rep.Restored), rep.SafetyArchive, req.Data, req.Platform))
 		writeJSON(w, rep)
 	})
+	// prune keeps the newest N archives; keep 0 means “keep everything”, which
+	// is the schedule's convention. The schedule's automatic prune already uses
+	// the same Manager.Prune path.
+	mutating(mux, "POST /api/backups/prune", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+		var req struct {
+			Keep    int  `json:"keep"`
+			Confirm bool `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if !req.Confirm {
+			http.Error(w, "confirm the prune", http.StatusBadRequest)
+			return
+		}
+		if req.Keep < 0 {
+			http.Error(w, "keep must be zero or more", http.StatusBadRequest)
+			return
+		}
+		if req.Keep == 0 {
+			writeJSON(w, map[string]any{"ok": true, "kept": 0, "removed": []string{}})
+			return
+		}
+		removed, err := backups.Prune(req.Keep)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if removed == nil {
+			removed = []string{}
+		}
+		audit(r, auth, "backup-prune", "", fmt.Sprintf("keep=%d removed=%d", req.Keep, len(removed)))
+		writeJSON(w, map[string]any{"ok": true, "kept": req.Keep, "removed": removed})
+	})
+	// Verification is read-only but expensive (it re-hashes every checksum and
+	// drains the sidecar copies), so it is an explicit action with the same
+	// origin check as a mutation. A failed check returns ok:false with the
+	// specific mismatch so the operator can see what is wrong.
+	mutating(mux, "POST /api/backups/{name}/verify", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		a, err := backups.Verify(name)
+		if err != nil {
+			audit(r, auth, "backup-verify", name, "failed")
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "archive": a})
+			return
+		}
+		audit(r, auth, "backup-verify", name, "ok")
+		writeJSON(w, map[string]any{"ok": true, "archive": a})
+	})
 	mutating(mux, "DELETE /api/backups/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		if err := backups.Delete(name); err != nil {
@@ -1357,6 +1410,40 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		}
 		writeJSON(w, res)
 	})
+	// Republish an installed app's routes without running Helm. This is the
+	// console equivalent of `umkim-thin app reconcile`; it reuses the exposure
+	// and certificate choices on file, so it cannot change the install.
+	mutating(mux, "POST /api/apps/{name}/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		entry, ok := cat.Entry(name)
+		if !ok {
+			http.Error(w, "no catalog entry named "+name, http.StatusNotFound)
+			return
+		}
+		installed, err := installer.List()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		found := false
+		for _, a := range installed {
+			if a.Name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			http.Error(w, name+" is not installed", http.StatusConflict)
+			return
+		}
+		res, err := installer.ReconcileRoutes(entry, app.Options{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		audit(r, auth, "app-reconcile", name, fmt.Sprintf("%d routes", len(res.Routes)))
+		writeJSON(w, res)
+	})
 	mutating(mux, "DELETE /api/apps/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		e, ok := cat.Entry(name)
@@ -1423,6 +1510,8 @@ func serveAPI(catalogDir, addr, homeAddr string) error {
 		})
 	})
 	registerMFAConsoleAPI(mux, directory, installer, auth)
+	registerAppOps(mux, installer, cat, cfg, auth)
+	registerDiagnostics(mux, installer, cfg, backups, mailStore.load)
 	mux.HandleFunc("GET /api/people", peopleHandler(directory))
 	mux.HandleFunc("GET /api/invites", func(w http.ResponseWriter, r *http.Request) {
 		invites, err := directory.ListInvites()

@@ -47,12 +47,14 @@ theme.
 The console is split into tabs so unrelated operations are not stacked on one
 page:
 
-- **Overview** — the getting-started checklist and the live **Applications**
-  view. The checklist marks the first app, invite and WireGuard client; it is a
-  nudge, not a gate.
+- **Overview** — the getting-started checklist, the read-only **Diagnostics**
+  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn) and the live
+  **Applications** view. The checklist marks the first app, invite and
+  WireGuard client; it is a nudge, not a gate.
 - **Catalog** — installable apps with hostname, exposure, certificate and
   storage-class pickers, followed by the **Installed apps** management table
-  (Helm releases from the catalog only; uninstall/purge and status). Both
+  (Helm releases from the catalog only; status, **Repair routes**, **Ops**
+  (logs/events/restart), uninstall/purge). Both
   tables show the deployed application's licence, the chart licence and links
   to the upstream website/source; the install panel repeats those links and
   shows the full licence notice and any non-commercial warning.
@@ -72,7 +74,7 @@ page:
   StorageClasses; see [`storage.md`](storage.md).
 - **Certificates** — manual TLS certificates and the default wildcard.
 - **Catalog** — the live entries plus **Upload catalog…**/**Refresh** (a catalog release can replace `/data/catalog` without a console image rebuild).
-- **Backups** — the editable automatic schedule, data mode, compression and target, **New target** (create + write probe), the archives with whole-backup size, "Back up now" (data) and "Platform backup", and a restore dialog with optional volume/object restore
+- **Backups** — the editable automatic schedule, data mode, compression and target, **New target** (create + write probe), the archives with whole-backup size, "Back up now" (data), "Platform backup", **Verify** (explicit checksum report), **Prune now** (keep the newest N; 0 keeps everything), and a restore dialog with optional volume/object restore
   (optionally narrowed to selected apps and volumes), download, restore
   and delete; see [`backup.md`](backup.md).
 
@@ -481,8 +483,11 @@ for the manual UI path and the private-network SSRF trade-off.
 
 ## CLI parity
 
-Every console action has a CLI command. Both call the same installer, directory
-and backup code, so a feature cannot exist in only one of them.
+Install and configuration actions call the same installer, directory and
+backup code as the CLI. The operational viewers added with the console
+(**Diagnostics**, app **logs/events**, **restart**) are kubectl-backed,
+read-mostly console actions; they do not have a separate `umkim-thin`
+subcommand. Route repair does (`app reconcile`).
 
 | Console | CLI |
 |---|---|
@@ -493,6 +498,9 @@ and backup code, so a feature cannot exist in only one of them.
 | Applications → Upgrade (+ Back up now) | `umkim-thin app upgrade <name> --to V --yes` |
 | Applications → Setup (media stack) | `umkim-thin app setup servarr` |
 | Applications → Connect Mealie | `umkim-thin app integrate mealie` |
+| Applications → Repair routes | `umkim-thin app reconcile <name>` |
+| Applications → Ops (logs/events/restart) | `kubectl logs`, `kubectl get events`, `kubectl rollout restart` |
+| Overview → Diagnostics | `sudo ./install.sh --doctor` plus the API checks |
 | Installed apps → Uninstall | `umkim-thin app uninstall <name> [--purge]` |
 | Media stack settings | `umkim-thin servarr settings [--media-language L] [--quality-cutoff Q] [--qbittorrent-max-torrents N] [--qbittorrent-max-downloads N] [--qbittorrent-max-uploads N] [--qbittorrent-dont-count-slow true/false]` |
 | AI stack settings | `umkim-thin ai settings [--model M] [--context N] [--parallel N] [--gpu|--no-gpu]`; `umkim-thin ai models` lists the offered models |
@@ -543,6 +551,9 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/config` | zone, portal, `homeUrl`, running `version`, default classes and `mediaAccessMode` |
 | GET | `/api/version` | running version, newest published release, `available`, release URL and the last check time |
 | POST | `/api/version/check` | run the release check now (same-origin, read-only) and return the same status |
+| GET | `/api/email` | sanitized SMTP status (transport/host/from/test recipient; never credentials) |
+| POST | `/api/email` | write the `umkim-thin-smtp` Secret from `{address,from,username,password,testRecipient}`; audits `smtp-configure` |
+| DELETE | `/api/email` | remove the SMTP Secret; audits `smtp-remove` |
 | GET | `/api/identity/settings` | Authelia login-page theme and the allowed themes |
 | PUT | `/api/identity/settings` | `{theme}` (`dark`, `light`, `grey`, `auto`); writes `identity-settings.yml`, rolls the identity release and audits `identity-theme` |
 | GET | `/api/identity/mfa` | MFA mode, `mfa-required` membership and enrolled-device state (the probe returns usernames only) |
@@ -562,11 +573,18 @@ to poll; a long install or upgrade blocks the terminal instead.
 | GET | `/api/backups/{name}/download` | the archive itself |
 | GET | `/api/backups/{name}/data?volume=ns/pvc` | one volume file copy (when the storage cannot snapshot) |
 | POST | `/api/backups/{name}/restore` | `{confirm:true,data,platform}`; restores state and seed after writing a safety archive; `data` extracts the volume copies (stops workloads), `platform` applies the object export |
+| POST | `/api/backups/{name}/verify` | re-hash the archive and its sidecar copies; `{ok,error,archive}` (no mutation) |
+| POST | `/api/backups/prune` | `{keep,confirm:true}`; keep the newest N and delete the rest, 0 keeps everything |
 | DELETE | `/api/backups/{name}` | delete an archive and the snapshots it recorded |
 | GET | `/api/apps` | installed catalog releases (chart, app version, helm status, routes, licence, upstream links) |
 | POST | `/api/apps` | install with `version`, per-route `exposure`/`certificate`, optional `namespace`, `mediaAccessMode`, per-PVC `pvcs`, per-container `resources` overrides, and `aiSettings` for the AI stack (`{models,contextSize,parallel,useGpu,gpusPerBackend,splitMode}`, plus optional `gpuVramBytes`) (async job) |
 | GET | `/api/apps/ai/settings` | the AI stack's options and its current model/context/GPU choice, read from the live release, with the GPU the cluster advertises and a fit warning |
-| GET | `/api/apps/{name}` | one app's health, chart/app version and routes |
+| GET | `/api/apps/{name}` | one app's health, chart/app version, components and routes |
+| POST | `/api/apps/{name}/reconcile` | republish the app's routes without Helm; audits `app-reconcile` |
+| GET | `/api/apps/{name}/logs?component=Kind/Name&tail=N` | last N lines for a listed workload (1–2000 lines, 1 MB cap) |
+| GET | `/api/apps/{name}/events` | the newest 50 namespace events |
+| POST | `/api/apps/{name}/restart` | `{component,confirm:true}`; rolls a Deployment/StatefulSet/DaemonSet; audits `app-restart` |
+| GET | `/api/diagnostics` | read-only checks: API, DNS, TLS, SMTP, storage, backups, identity, nodes, Longhorn |
 | GET | `/api/apps/{name}/release` | Helm metadata plus user-supplied values, with secret-looking values redacted |
 | GET | `/api/apps/{name}/storage` | render the chart and list its PVCs/classes/sizes |
 | GET | `/api/apps/{name}/plan` | render the chart's PVCs and workload containers |

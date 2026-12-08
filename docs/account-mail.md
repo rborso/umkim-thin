@@ -1,11 +1,11 @@
 # Configure and test outbound email
 
-Starting with v0.3.30, the admin console can test a generic SMTP submission
-server. Email is off by default. **This does not enable password recovery,
-verify recovery addresses, configure app mail, or create mailboxes.** Password
-resets remain manual through LLDAP; the console's emergency credential is
-separate. See the [account recovery plan](account-recovery-plan.md) for the
-remaining work.
+The admin console can configure and test a generic SMTP submission server. The
+configuration is write-only and stored in the `umkim-thin-smtp` Secret. Email is
+off by default. **This does not enable password recovery, verify recovery
+addresses, configure app mail, or create mailboxes.** Password resets remain
+manual through LLDAP; the console's emergency credential is separate. See the
+[account recovery plan](account-recovery-plan.md) for the remaining work.
 
 ## Choose a sender
 
@@ -27,11 +27,32 @@ is needed. The test pod needs DNS and outbound access to the SMTP port.
 
 ## Set up the console
 
-On v0.3.30, configure one operator-owned Secret in the console's namespace
-(`umkim-thin` by default). Run this from an interactive terminal with Python 3
-and an authorized kubeconfig. Use the Zoho hostname that worked in your SMTP
-test. The password prompt accepts the Zoho app password, or the normal mailbox
-password if your account permits it:
+## Configure in the console (recommended)
+
+Open the admin console's **Email** tab and fill in:
+
+| Field | Value |
+|---|---|
+| SMTP URL | `submission://smtp.gmail.com:587` (STARTTLS) or `submissions://smtp.example.net:465` (implicit TLS) |
+| From | the sender the provider authorizes |
+| Username / Password | the SMTP submission credential |
+| Test recipient | the one mailbox the test may send to |
+
+**Save SMTP** writes the `umkim-thin-smtp` Secret. The credentials are
+**write-only**: the console never returns or displays them. Re-enter them to
+change the configuration. **Send test email** sends one message to the stored
+recipient; **Remove configuration** deletes the Secret.
+
+The console reads the Secret directly, so there is no projection delay for the
+status or the test. The recovery front and other workloads read the **projected
+Secret** and may take a few seconds to catch up.
+
+## Alternative: create the Secret directly
+
+For automation or an air-gapped setup, write the same Secret with an authorized
+kubeconfig. Use the Zoho hostname that worked in your SMTP test. The password
+prompt accepts the Zoho app password, or the normal mailbox password if your
+account permits it:
 
 ```bash
 (
@@ -72,11 +93,11 @@ PY
 )
 ```
 
-Open **Email** in the admin console, click **Refresh** until the sender and
-configured recipient appear, then click **Send test email**. The Kubernetes
-Secret projection can take a short time to catch up with a change. The console
-doesn't display the credentials or accept an arbitrary recipient. It reports
-whether Zoho accepted the message; check the recipient's inbox or spam folder.
+After writing the Secret directly, open **Email** to confirm the sender and
+recipient, then click **Send test email**. The console reads the Secret, so no
+projection wait is needed for the check. It never displays the credentials or
+accepts an arbitrary recipient. It reports whether the provider accepted the
+message; check the recipient's inbox or spam folder.
 
 The CLI can use the same mounted configuration inside the console pod:
 
@@ -85,10 +106,11 @@ kubectl -n umkim-thin exec deploy/umkim-thin-console -c console -- \
   umkim-thin account-mail test
 ```
 
-To disable console email, delete `umkim-thin-smtp` after confirming no other
-workload uses it. To rotate credentials, rerun the setup command. Helm and the
-installer don't create or replace this Secret. Platform backups can include it;
-protect those archives accordingly.
+To disable console email, use **Remove configuration** in the console (or
+delete `umkim-thin-smtp` after confirming no other workload uses it). To rotate
+credentials, save the configuration again with the new username/password, or
+rerun the Secret recipe. Helm and the installer don't create or replace this
+Secret. Platform backups can include it; protect those archives accordingly.
 
 ## Configure Nextcloud notifications separately
 

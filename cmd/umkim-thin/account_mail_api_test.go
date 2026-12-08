@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +84,7 @@ func TestAccountMailRoutes(t *testing.T) {
 			return consoleMailDelivery{}, errMailNotConfigured
 		}
 		return consoleMailDelivery{sender: fake, from: "sender@example.org", to: "alice@example.org"}, nil
-	})
+	}, nil)
 	handler := auth.requireAuth(mux)
 	request := func(method, path, body, origin string, admin bool) *httptest.ResponseRecorder {
 		t.Helper()
@@ -130,5 +132,148 @@ func TestAccountMailRoutes(t *testing.T) {
 	}
 	if fake.calls != 1 || fake.to != "alice@example.org" {
 		t.Fatalf("send count = %d, recipient = %q", fake.calls, fake.to)
+	}
+}
+
+func validConsoleMail() consoleMailConfig {
+	return consoleMailConfig{
+		Address:       "submission://smtp.example.org:587",
+		From:          "sender@example.org",
+		Username:      "smtp-user",
+		Password:      "smtp-pass",
+		TestRecipient: "reader@example.org",
+	}
+}
+
+func TestValidateConsoleMail(t *testing.T) {
+	cfg, err := validateConsoleMail(validConsoleMail())
+	if err != nil {
+		t.Fatalf("valid config: %v", err)
+	}
+	if cfg.Username != "smtp-user" || cfg.Password != "smtp-pass" {
+		t.Fatalf("credentials changed: %+v", cfg)
+	}
+	for name, mutate := range map[string]func(*consoleMailConfig){
+		"credentials in URL":  func(c *consoleMailConfig) { c.Address = "submission://user:pass@smtp.example.org:587" },
+		"plain smtp":          func(c *consoleMailConfig) { c.Address = "smtp://smtp.example.org:587" },
+		"display-name sender": func(c *consoleMailConfig) { c.From = "Sender <sender@example.org>" },
+		"two recipients":      func(c *consoleMailConfig) { c.TestRecipient = "a@example.org,b@example.org" },
+		"empty username":      func(c *consoleMailConfig) { c.Username = " " },
+		"control password":    func(c *consoleMailConfig) { c.Password = "a\nb" },
+	} {
+		c := validConsoleMail()
+		mutate(&c)
+		if _, err := validateConsoleMail(c); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func fakeMailKubectl(t *testing.T, body string) (script, argvFile, stdinFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	argvFile = filepath.Join(dir, "argv")
+	stdinFile = filepath.Join(dir, "stdin")
+	script = filepath.Join(dir, "kubectl")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARGV_FILE", argvFile)
+	t.Setenv("STDIN_FILE", stdinFile)
+	return script, argvFile, stdinFile
+}
+
+func TestMailSecretStoreWriteUsesStdinAndLoad(t *testing.T) {
+	cfg := validConsoleMail()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(raw)
+	script, argvFile, stdinFile := fakeMailKubectl(t, `
+printf '%s\n' "$*" > "$ARGV_FILE"
+case "$*" in
+  *" get "*) printf '%s' "`+encoded+`";;
+  *) cat > "$STDIN_FILE";;
+esac
+`)
+	store := &mailSecretStore{
+		kubectl: script, kubeconfig: "/dev/null", namespace: "umkim-thin", name: "umkim-thin-smtp",
+	}
+	if err := store.write(cfg); err != nil {
+		t.Fatal(err)
+	}
+	argv, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(argv), cfg.Password) || strings.Contains(string(argv), cfg.Username) {
+		t.Fatalf("credential in kubectl argv: %s", argv)
+	}
+	if !strings.Contains(string(argv), "apply -f -") {
+		t.Fatalf("apply argv = %s", argv)
+	}
+	stdin, err := os.ReadFile(stdinFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stdin), "smtp.json") ||
+		!strings.Contains(string(stdin), cfg.Address) ||
+		!strings.Contains(string(stdin), cfg.Password) {
+		t.Fatal("the Secret payload is incomplete")
+	}
+	delivery, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delivery.from != cfg.From || delivery.to != cfg.TestRecipient || delivery.address != cfg.Address {
+		t.Fatalf("loaded delivery = %+v", delivery)
+	}
+}
+
+func TestAccountMailConfigureAPI(t *testing.T) {
+	auth := &consoleAuth{key: []byte("console-test-key")}
+	script, argvFile, _ := fakeMailKubectl(t, `
+printf '%s\n' "$*" > "$ARGV_FILE"
+case "$*" in
+  *" delete "*) exit 0;;
+  *) cat > /dev/null;;
+esac
+`)
+	store := &mailSecretStore{
+		kubectl: script, kubeconfig: "/dev/null", namespace: "umkim-thin", name: "umkim-thin-smtp",
+	}
+	mux := http.NewServeMux()
+	registerAccountMail(mux, auth, func() (consoleMailDelivery, error) {
+		return consoleMailDelivery{}, errMailNotConfigured
+	}, store)
+	handler := auth.requireAuth(mux)
+	body := `{"address":"submission://smtp.example.org:587","from":"sender@example.org","username":"smtp-user","password":"smtp-pass","testRecipient":"reader@example.org"}`
+	call := func(method, origin, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://console.example.org/api/email", strings.NewReader(body))
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: auth.sign("admin", time.Now().Add(time.Hour).Unix())})
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if code := call("POST", "https://other.example.org", body).Code; code != http.StatusForbidden {
+		t.Fatalf("cross-origin configure = %d", code)
+	}
+	w := call("POST", "https://console.example.org", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("configure = %d %s", w.Code, w.Body.String())
+	}
+	argv, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(argv), "smtp-pass") {
+		t.Fatal("password reached the kubectl argv")
+	}
+	if code := call("DELETE", "https://console.example.org", "").Code; code != http.StatusNoContent {
+		t.Fatalf("remove = %d", code)
 	}
 }
