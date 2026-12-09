@@ -65,6 +65,11 @@ rules:
   - apiGroups: [""]
     resources: [nodes]
     verbs: [get, list, watch]
+  # Instantaneous CPU/memory for the Nodes card and the Diagnostics thresholds.
+  # metrics-server ships with k3s; the console only reads it.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: [nodes, pods]
+    verbs: [get, list]
   # The advanced install preflight checks nominal Longhorn capacity and the
   # configured replica count before creating claims.
   - apiGroups: ["longhorn.io"]

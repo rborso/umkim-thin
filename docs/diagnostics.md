@@ -16,6 +16,8 @@ never sends email, and never returns credentials.
 | Backups | lists archives and warns when the newest is older than 7 days or there are none |
 | Identity | checks LLDAP/Authelia/Valkey pods are Running (completed Jobs are ignored) |
 | Nodes | checks every Kubernetes node is Ready |
+| CPU and memory | reads `kubectl top node` (k3s metrics-server) and compares each node's usage with its **allocatable** CPU/memory; warns at 80%, fails at 90%. Reports `info` when metrics-server is absent |
+| Disk | reads the single-node storage agent's mounted filesystems, or Longhorn's per-node disk status on HA; warns at 85% used, fails at 95%. Reports `info` with no usage source |
 | Longhorn | reads `volumes.longhorn.io` when the CRD is present and warns on non-healthy robustness |
 
 `GET /api/diagnostics` caches the result for 60 seconds; `?refresh=1` runs it
@@ -57,6 +59,8 @@ Values are still excluded from the audit detail by construction.
   **Certificates → Public TLS status**; those cards do not mutate anything.
 - The console cannot see host-only state (chrony, SMART, libvirt, etcd
   internals). Those remain in the host runbooks and `install.sh --doctor`.
+- CPU/memory/disk are instantaneous samples, not trends: the console keeps no
+  history and raises no alert when it is not being watched.
 - The check is not a substitute for a restore drill or a backup verified off
   the host.
 

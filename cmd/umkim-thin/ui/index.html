@@ -108,6 +108,12 @@ try {
   .chip.ok { background: var(--ok-bg); color: var(--ok-ink) }
   .chip.err { background: var(--err-bg); color: var(--err-ink) }
   .chip.warn { background: var(--warn-bg); color: var(--warn-ink) }
+  .usage { display: flex; align-items: center; gap: .45rem; min-width: 8.5rem }
+  .usage .meter { height: 6px; width: 54px; flex: 0 0 auto; border-radius: 3px; background: var(--line); overflow: hidden }
+  .usage .meter > span { display: block; height: 100%; background: var(--ok-ink) }
+  .usage .meter.warn > span { background: var(--warn-ink) }
+  .usage .meter.err > span { background: var(--err-ink) }
+  .usage .label { font-size: .82rem; color: var(--muted); white-space: nowrap }
   .scope-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin: .6rem 0 }
   .scope-head { display: flex; align-items: center; gap: .4rem; margin-bottom: .35rem }
   .scope-head button { padding: .1rem .5rem; font-size: .78rem }
@@ -338,17 +344,19 @@ try {
         <div>
           <span class="eyebrow">Cluster</span>
           <h2>Nodes and storage</h2>
-          <p class="sub" id="cluster-summary">Read-only health for the nodes and Longhorn volumes.</p>
+          <p class="sub" id="cluster-summary">Read-only health, resource usage and disk pressure.</p>
         </div>
         <div><button id="cluster-refresh">Refresh</button> <span id="cluster-status" class="muted" role="status" aria-live="polite"></span></div>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Node</th><th>Ready</th><th>Roles</th><th>Version</th><th>Internal IP</th><th>Created</th></tr></thead>
-          <tbody id="cluster-nodes"><tr><td colspan="6" class="muted">loading…</td></tr></tbody>
+          <thead><tr><th>Node</th><th>Ready</th><th>Roles</th><th>Version</th><th>Internal IP</th><th>CPU</th><th>Memory</th><th>Created</th></tr></thead>
+          <tbody id="cluster-nodes"><tr><td colspan="8" class="muted">loading…</td></tr></tbody>
         </table>
       </div>
       <p id="longhorn-summary" class="hint"></p>
+      <p id="storage-summary" class="hint"></p>
+      <p id="pods-summary" class="hint"></p>
     </div>
 
     <div class="card">
@@ -2994,10 +3002,36 @@ async function loadDiagnostics() {
   }
 }
 
+function fmtBytes(v) {
+  const n = Number(v) || 0;
+  if (n < 1024) return n + ' B';
+  const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let i = -1, x = n;
+  do { x /= 1024; i++; } while (x >= 1024 && i < units.length - 1);
+  return x.toFixed(1) + ' ' + units[i];
+}
+
+function fmtCPU(millis) {
+  const n = Number(millis) || 0;
+  return n >= 1000 ? (n / 1000).toFixed(1) + ' cores' : n + 'm';
+}
+
+// meterMarkup renders an inline usage bar. The colour thresholds mirror the
+// Diagnostics checks (80% warn, 90% high).
+function meterMarkup(pct, text) {
+  const value = Number.isFinite(Number(pct)) ? Number(pct) : 0;
+  const cls = value >= 90 ? 'err' : value >= 80 ? 'warn' : '';
+  const width = Math.max(0, Math.min(100, Math.round(value)));
+  return `<div class="usage"><span class="meter ${cls}"><span style="width:${width}%"></span></span>` +
+    `<span class="label">${esc(text)} · ${esc(value.toFixed(0))}%</span></div>`;
+}
+
 async function loadCluster() {
   const nodes = document.getElementById('cluster-nodes');
   const summary = document.getElementById('cluster-summary');
   const longhorn = document.getElementById('longhorn-summary');
+  const storage = document.getElementById('storage-summary');
+  const podsEl = document.getElementById('pods-summary');
   const status = document.getElementById('cluster-status');
   if (!nodes) return;
   status.textContent = 'loading…';
@@ -3005,7 +3039,14 @@ async function loadCluster() {
     const res = await fetch('/api/cluster', { cache: 'no-store' });
     if (!res.ok) throw new Error(await responseError(res));
     const data = await res.json();
-    summary.textContent = (data.ha ? 'HA' : 'Single node') + ' · ' + (data.nodes || []).length + ' node(s)';
+    summary.textContent = (data.ha ? 'HA' : 'Single node') + ' · ' + (data.nodes || []).length + ' node(s)' +
+      (data.metricsError ? ' · ' + data.metricsError : '');
+    const usageCell = (u, kind) => {
+      if (!u) return '<span class="muted" title="metrics-server unavailable">—</span>';
+      return kind === 'cpu'
+        ? meterMarkup(u.cpuPercent, fmtCPU(u.cpuMillis))
+        : meterMarkup(u.memoryPercent, fmtBytes(u.memoryBytes));
+    };
     nodes.innerHTML = '';
     for (const n of data.nodes || []) {
       const tr = document.createElement('tr');
@@ -3013,6 +3054,7 @@ async function loadCluster() {
       const roles = (n.roles && n.roles.length) ? n.roles.join(', ') : 'worker';
       tr.innerHTML = `<td><code>${esc(n.name)}</code></td><td><span class="${chip}">${n.ready ? 'Ready' : 'NotReady'}</span></td>` +
         `<td>${esc(roles)}</td><td>${esc(n.version || '')}</td><td>${esc(n.internalIP || '')}</td>` +
+        `<td>${usageCell(n.usage, 'cpu')}</td><td>${usageCell(n.usage, 'memory')}</td>` +
         `<td>${n.created ? esc(new Date(n.created).toLocaleDateString()) : '—'}</td>`;
       nodes.appendChild(tr);
     }
@@ -3024,9 +3066,23 @@ async function loadCluster() {
       longhorn.textContent = `${vols.length} Longhorn volume(s), ${vols.length - unhealthy.length} healthy` +
         (unhealthy.length ? `, ${unhealthy.length} need attention: ` + unhealthy.map(v => v.name).join(', ') : '') + '.';
     }
+    const disks = data.disks || [];
+    if (!disks.length) {
+      storage.textContent = data.storageError ? 'Disk usage: ' + data.storageError : '';
+    } else {
+      const shown = disks.slice(0, 6).map(d => {
+        const pct = d.size ? Math.round(d.used / d.size * 100) : 0;
+        return `${d.mountpoint || d.name} ${pct}% (${fmtBytes(d.used)} of ${fmtBytes(d.size)})`;
+      });
+      storage.textContent = 'Disk' + (data.storageSource ? ' (' + data.storageSource + ')' : '') + ': ' + shown.join(' · ');
+    }
+    const pods = data.topPods || [];
+    podsEl.textContent = pods.length
+      ? 'Top memory: ' + pods.map(p => `${p.namespace}/${p.name} ${fmtBytes(p.memoryBytes)}`).join(' · ')
+      : '';
     status.textContent = data.at ? 'checked ' + new Date(data.at).toLocaleTimeString() : '';
   } catch (err) {
-    nodes.innerHTML = `<tr><td colspan="6" class="muted">${esc(String(err.message || err))}</td></tr>`;
+    nodes.innerHTML = `<tr><td colspan="8" class="muted">${esc(String(err.message || err))}</td></tr>`;
     status.textContent = '';
   }
 }

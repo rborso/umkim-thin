@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -29,7 +30,7 @@ type diagResult struct {
 }
 
 func registerDiagnostics(mux *http.ServeMux, installer *app.Installer, cfg app.Config,
-	backups *backup.Manager, loadMail func() (consoleMailDelivery, error)) {
+	backups *backup.Manager, loadMail func() (consoleMailDelivery, error), diskAPI *storageAPI) {
 	var mu sync.Mutex
 	var cached diagResult
 	var at time.Time
@@ -44,7 +45,7 @@ func registerDiagnostics(mux *http.ServeMux, installer *app.Installer, cfg app.C
 			return
 		}
 		mu.Unlock()
-		out := runDiagnostics(installer, cfg, backups, loadMail)
+		out := runDiagnostics(installer, cfg, backups, loadMail, diskAPI)
 		mu.Lock()
 		cached, at = out, out.At
 		mu.Unlock()
@@ -53,8 +54,8 @@ func registerDiagnostics(mux *http.ServeMux, installer *app.Installer, cfg app.C
 }
 
 func runDiagnostics(installer *app.Installer, cfg app.Config, backups *backup.Manager,
-	loadMail func() (consoleMailDelivery, error)) diagResult {
-	checks := make([]diagCheck, 0, 10)
+	loadMail func() (consoleMailDelivery, error), diskAPI *storageAPI) diagResult {
+	checks := make([]diagCheck, 0, 12)
 	checks = append(checks, checkAPI(installer))
 	checks = append(checks, checkDNS(cfg))
 	checks = append(checks, checkTLS(cfg))
@@ -63,6 +64,8 @@ func runDiagnostics(installer *app.Installer, cfg app.Config, backups *backup.Ma
 	checks = append(checks, checkBackups(backups))
 	checks = append(checks, checkIdentity(cfg))
 	checks = append(checks, checkNodes(cfg))
+	checks = append(checks, checkCPU(cfg))
+	checks = append(checks, checkDisk(cfg, diskAPI))
 	checks = append(checks, checkLonghorn(cfg))
 	return diagResult{At: time.Now(), Checks: checks}
 }
@@ -280,6 +283,87 @@ func checkNodes(cfg app.Config) diagCheck {
 		return diagCheck{Name: "Nodes", Status: "fail", Detail: "not Ready: " + strings.Join(notReady, ", ")}
 	}
 	return diagCheck{Name: "Nodes", Status: "ok", Detail: fmt.Sprintf("%d node(s) Ready", len(body.Items))}
+}
+
+func checkCPU(cfg app.Config) diagCheck {
+	usage, err := nodeUsageMap(cfg)
+	if err != nil {
+		return diagCheck{Name: "CPU and memory", Status: "info", Detail: "metrics-server not available",
+			Hint: "k3s normally ships metrics-server; `kubectl top node` should work."}
+	}
+	nodes, _ := collectNodes(cfg)
+	attachNodeUsage(nodes, usage)
+	var fail, warn []string
+	best := -1.0
+	detail := ""
+	for _, n := range nodes {
+		if n.Usage == nil {
+			continue
+		}
+		line := fmt.Sprintf("%s cpu %.0f%% mem %.0f%%", n.Name, n.Usage.CPUPercent, n.Usage.MemPercent)
+		pct := math.Max(n.Usage.CPUPercent, n.Usage.MemPercent)
+		if pct > best {
+			best, detail = pct, line
+		}
+		if n.Usage.CPUPercent >= 90 || n.Usage.MemPercent >= 90 {
+			fail = append(fail, line)
+		} else if n.Usage.CPUPercent >= 80 || n.Usage.MemPercent >= 80 {
+			warn = append(warn, line)
+		}
+	}
+	if len(fail) > 0 {
+		return diagCheck{Name: "CPU and memory", Status: "fail", Detail: strings.Join(fail, "; "),
+			Hint: "A node is near its allocatable limit; check the pods under Overview and consider adding capacity."}
+	}
+	if len(warn) > 0 {
+		return diagCheck{Name: "CPU and memory", Status: "warn", Detail: strings.Join(warn, "; "),
+			Hint: "Above 80% of allocatable; watch for scheduling pressure."}
+	}
+	if detail == "" {
+		return diagCheck{Name: "CPU and memory", Status: "info", Detail: "no node metrics"}
+	}
+	return diagCheck{Name: "CPU and memory", Status: "ok", Detail: "busiest " + detail}
+}
+
+func checkDisk(cfg app.Config, diskAPI *storageAPI) diagCheck {
+	disks, source, errMsg := collectDiskUsage(cfg, diskAPI)
+	if errMsg != "" {
+		return diagCheck{Name: "Disk", Status: "info", Detail: errMsg}
+	}
+	var fail, warn []string
+	worst := -1.0
+	worstLine := ""
+	for _, d := range disks {
+		pct := 0.0
+		if d.Size > 0 {
+			pct = float64(d.Used) / float64(d.Size) * 100
+		}
+		name := d.Mountpoint
+		if name == "" {
+			name = d.Name
+		}
+		line := fmt.Sprintf("%s %.0f%% (%s of %s)", name, pct, formatBytes(d.Used), formatBytes(d.Size))
+		if pct > worst {
+			worst, worstLine = pct, line
+		}
+		if pct >= 95 {
+			fail = append(fail, line)
+		} else if pct >= 85 {
+			warn = append(warn, line)
+		}
+	}
+	if len(fail) > 0 {
+		return diagCheck{Name: "Disk", Status: "fail", Detail: strings.Join(fail, "; "),
+			Hint: "Free space before the next backup or image pull; a full disk evicts pods."}
+	}
+	if len(warn) > 0 {
+		return diagCheck{Name: "Disk", Status: "warn", Detail: strings.Join(warn, "; "),
+			Hint: "Above 85% used; prune backups/images or grow the volume."}
+	}
+	if worstLine == "" {
+		return diagCheck{Name: "Disk", Status: "info", Detail: "no filesystem usage reported"}
+	}
+	return diagCheck{Name: "Disk", Status: "ok", Detail: "busiest " + worstLine + " (" + source + ")"}
 }
 
 func checkLonghorn(cfg app.Config) diagCheck {

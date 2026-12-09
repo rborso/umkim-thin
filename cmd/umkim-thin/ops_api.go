@@ -26,7 +26,7 @@ import (
 // value or accepts an arbitrary command.
 func registerOps(mux *http.ServeMux, installer *app.Installer, cat *catalog.Store, cfg app.Config,
 	auth *consoleAuth, jobs *jobStore, auditLog, jobLog *history.Store, backups *backup.Manager,
-	loadMail func() (consoleMailDelivery, error)) {
+	loadMail func() (consoleMailDelivery, error), diskAPI *storageAPI) {
 
 	appNamespace := func(name string) (catalog.Entry, app.Status, error) {
 		entry, ok := cat.Entry(name)
@@ -129,7 +129,7 @@ func registerOps(mux *http.ServeMux, installer *app.Installer, cat *catalog.Stor
 
 	mutating(mux, "POST /api/support-bundle", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		data, files, err := buildSupportBundle(cfg, installer, cat, jobs, auditLog, jobLog, backups, loadMail)
+		data, files, err := buildSupportBundle(cfg, installer, cat, jobs, auditLog, jobLog, backups, loadMail, diskAPI)
 		if err != nil {
 			http.Error(w, "cannot build the support bundle: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -272,7 +272,7 @@ func countOIDCClients(path string) int {
 // it is written; no Secret object, kubeconfig or private key is included.
 func buildSupportBundle(cfg app.Config, installer *app.Installer, cat *catalog.Store, jobs *jobStore,
 	auditLog, jobLog *history.Store, backups *backup.Manager,
-	loadMail func() (consoleMailDelivery, error)) ([]byte, int, error) {
+	loadMail func() (consoleMailDelivery, error), diskAPI *storageAPI) ([]byte, int, error) {
 
 	redact := collectRedactValues(cfg)
 
@@ -285,8 +285,8 @@ func buildSupportBundle(cfg app.Config, installer *app.Installer, cat *catalog.S
 		files = append(files, bundleFile{name: name, data: raw})
 	}
 
-	checkJSON("diagnostics.json", runDiagnostics(installer, cfg, backups, loadMail))
-	checkJSON("cluster.json", collectCluster(cfg))
+	checkJSON("diagnostics.json", runDiagnostics(installer, cfg, backups, loadMail, diskAPI))
+	checkJSON("cluster.json", collectCluster(cfg, diskAPI))
 	checkJSON("tls.json", collectTLS(cfg))
 
 	apps := []appStatus{}

@@ -48,10 +48,11 @@ The console is split into tabs so unrelated operations are not stacked on one
 page:
 
 - **Overview** — the getting-started checklist, the read-only **Diagnostics**
-  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/Longhorn) with a
+  card (API/DNS/TLS/SMTP/storage/backups/identity/nodes/CPU/memory/disk/Longhorn) with a
   **Download support bundle** action, the bounded **History** card (audit + jobs,
-  persisted on the console volume) and the **Nodes and storage** card (nodes and
-  Longhorn volumes), plus the live **Applications** view. The checklist marks the first app, invite and
+  persisted on the console volume) and the **Nodes and storage** card (nodes with
+  live CPU/memory from metrics-server, disk usage, Longhorn volumes and the
+  top-memory pods), plus the live **Applications** view. The checklist marks the first app, invite and
   WireGuard client; it is a nudge, not a gate.
 - **Catalog** — installable apps with hostname, exposure, certificate and
   storage-class pickers, followed by the **Installed apps** management table

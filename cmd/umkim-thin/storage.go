@@ -21,6 +21,7 @@ const storageUsage = `storage — single-node disks, RAID, NFS exports and Stora
 
 Usage:
   umkim-thin storage disks
+  umkim-thin storage usage
   umkim-thin storage list
   umkim-thin storage plan  --name NAME --disks /dev/disk/by-id/... [--raid none|0|1|5]
   umkim-thin storage apply --name NAME --disks ... --confirm FORMAT
@@ -122,6 +123,21 @@ func storageCmd(args []string) error {
 			return err
 		}
 		printDisks(disks)
+		return nil
+	case "usage":
+		if client.available() {
+			var us []storage.Usage
+			if err := client.get("/usage", &us); err != nil {
+				return err
+			}
+			printUsage(us)
+			return nil
+		}
+		us, err := direct().Usage()
+		if err != nil {
+			return err
+		}
+		printUsage(us)
 		return nil
 	case "list":
 		if client.available() {
@@ -252,6 +268,14 @@ func storageCmd(args []string) error {
 	}
 }
 
+func printUsage(us []storage.Usage) {
+	fmt.Printf("%-24s %-24s %-10s %-12s %-12s %s\n", "SOURCE", "MOUNT", "TYPE", "SIZE", "USED", "AVAIL")
+	for _, u := range us {
+		fmt.Printf("%-24s %-24s %-10s %-12s %-12s %s\n", u.Source, u.Mountpoint, u.FSType,
+			formatBytes(u.Size), formatBytes(u.Used), formatBytes(u.Avail))
+	}
+}
+
 func printDisks(disks []storage.Disk) {
 	fmt.Printf("%-24s %-12s %-8s %-5s %-4s %s\n", "PATH", "BY-ID", "SIZE", "ROTA", "OK", "REASON")
 	for _, d := range disks {
@@ -368,6 +392,14 @@ func storageAgentCmd(args []string) error {
 			return
 		}
 		writeJSON(w, d)
+	})
+	mux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
+		us, err := sm.Usage()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, us)
 	})
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, sm.List()) })
 	mux.HandleFunc("POST /plan", func(w http.ResponseWriter, r *http.Request) {
