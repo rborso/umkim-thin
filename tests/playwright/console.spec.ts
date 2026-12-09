@@ -154,7 +154,7 @@ test.describe('console', () => {
       return { status: r.status, body: await r.json() };
     });
     expect(catalogInfo.status, 'console /api/catalog/info').toBe(200);
-    expect(['bundled', 'external']).toContain(catalogInfo.body.source);
+    expect(['bundled', 'mixed', 'external']).toContain(catalogInfo.body.source);
     const catalogRefresh = await page.evaluate(async () => {
       const r = await fetch('/api/catalog/refresh', { method: 'POST', credentials: 'same-origin' });
       return { status: r.status, body: await r.json() };

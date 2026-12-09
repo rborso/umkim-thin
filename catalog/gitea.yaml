@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/gitea
-  version: 0.1.23
+  version: 0.1.24
   versions:
-    - version: 0.1.23
+    - version: 0.1.24
       appVersion: 28.4.0
       channel: stable
-    - version: 0.1.22
+    - version: 0.1.23
       appVersion: 28.4.0
       channel: stable
 
@@ -85,11 +85,12 @@ verify:
     - git_ssh_reachable
     - tenant_write_gitea
   human:
-    date: "2026-11-19"
-    version: "0.1.23"
+    date: "2026-12-09"
+    version: "0.1.24"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.24 with PostgreSQL 18.7 and Valkey 9.2.2 on lab single and HA; gate, journeys and the Gitea SSH clone/push check passed on both (SSH through Traefik's gitssh NodePort)."
       - "signed in as an invited tenant and created a private repository over the API; the owner was the directory identity, not a local account"
       - "deleted it again through the same API"
       - "branch, commit, pull request, merge, release with an asset, archive download"

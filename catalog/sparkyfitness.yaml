@@ -14,12 +14,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/sparkyfitness
-  version: 0.1.4
+  version: 0.1.5
   versions:
-    - version: 0.1.4
-      appVersion: 1.12.1
+    - version: 0.1.5
+      appVersion: 1.13.2
       channel: stable
-    - version: 0.1.3
+    - version: 0.1.4
       appVersion: 1.12.1
       channel: stable
 
@@ -95,10 +95,11 @@ verify:
     - oidc_sso_completes
     - tenant_api_sparkyfitness
   human:
-    date: "2026-11-19"
-    version: "0.1.4"
+    date: "2026-12-09"
+    version: "0.1.5"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.5 / 1.13.2 with PostgreSQL 18.7 and Alpine 3.24.4 on lab single and HA; gate and sparkyfitness journeys passed on both."
       - "completed the SSO round trip as the invited tenant and read /api/auth/get-session"
       - "confirmed the OIDC provider is registered and an anonymous API call is not served directly"

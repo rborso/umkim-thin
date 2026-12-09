@@ -50,6 +50,7 @@ async function stLogin(page: Page): Promise<void> {
 
 test.describe('sillytavern UI', () => {
   test.skip(!process.env.UMKIM_THIN_PASSWORD, 'needs UMKIM_THIN_USER/PASSWORD');
+  test.skip(!process.env.UMKIM_THIN_ST_HOST, 'SillyTavern is a custom GPU-lab app; set UMKIM_THIN_ST_HOST to run it');
 
   test('a person signs in, sees the ÚTK pack, and the UI is usable', async ({ browser }) => {
     test.setTimeout(180_000);

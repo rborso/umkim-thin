@@ -24,12 +24,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/servarr
-  version: 0.3.9
+  version: 0.3.10
   versions:
-    - version: 0.3.9
+    - version: 0.3.10
       appVersion: 1.0.0
       channel: stable
-    - version: 0.3.8
+    - version: 0.3.9
       appVersion: 1.0.0
       channel: stable
 
@@ -185,11 +185,12 @@ verify:
     - authenticated_request_reaches_app
     - tenant_ui_servarr
   human:
-    date: "2026-11-23"
-    version: "0.3.9"
+    date: "2026-12-09"
+    version: "0.3.10"
     by: agent
-    targets: [single]
+    targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.3.10 on lab single and HA with Prowlarr 3.1.0.5799-ls171, qBittorrent 5.3.1, Sonarr 4.0.20.3014-ls329, Radarr 7.0.3.10918-ls330 and Jellyfin 12.4ubu2604-ls63. The bootstrap completed on both: Prowlarr forms auth, FlareSolverr proxy, qBittorrent download client, Sonarr/Radarr apps, whitelisted no-indexer sync. Gate and servarr journeys passed on both. Prowlarr 3.1 was checked against the upstream channel history: the old 2.7 pin was correct while 3.0.x was pre-release-only, and 3.1.0 has been stable since 2026-11-23; no bootstrap bug was involved."
       - "ran the bootstrap above against the live stack: the qBittorrent limits arrived from QBITTORRENT_MAX_ACTIVE_* and were applied through setPreferences (250/90/80 in the test, then the shipped 300/100/100)"
       - "before the fix, three approved movies sat at 0 % while five dead torrents (seeds=0) held all five active slots for eleven days; after raising the limits and clearing them, all three started downloading"
       - "followed one request end to end: qBittorrent 100 % -> Radarr imported hasFile=true -> Jellyfin scan -> Seerr fired MEDIA_AVAILABLE and the request became available"

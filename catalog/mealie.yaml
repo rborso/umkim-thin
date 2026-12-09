@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/mealie
-  version: 0.1.7
+  version: 0.1.8
   versions:
-    - version: 0.1.7
-      appVersion: 3.31.0
+    - version: 0.1.8
+      appVersion: 3.32.0
       channel: stable
-    - version: 0.1.6
+    - version: 0.1.7
       appVersion: 3.31.0
       channel: stable
 
@@ -70,10 +70,11 @@ verify:
     - oidc_sso_completes
     - tenant_api_mealie
   human:
-    date: "2026-11-19"
-    version: "0.1.7"
+    date: "2026-12-09"
+    version: "0.1.8"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.8 / 3.32.0 with PostgreSQL 18.7 and Alpine 3.24.4 on lab single and HA; gate and mealie journeys passed on both."
       - "completed the SSO round trip as the invited tenant and read /api/users/self"
       - "created a recipe as the app admin and searched for it by name"

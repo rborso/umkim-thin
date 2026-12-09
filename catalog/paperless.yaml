@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/paperless
-  version: 0.1.15
+  version: 0.1.16
   versions:
-    - version: 0.1.15
-      appVersion: 3.4.2
+    - version: 0.1.16
+      appVersion: 3.5.1
       channel: stable
-    - version: 0.1.14
+    - version: 0.1.15
       appVersion: 3.4.2
       channel: stable
 
@@ -88,10 +88,11 @@ verify:
     - oidc_sso_completes
     - tenant_api_paperless
   human:
-    date: "2026-11-19"
-    version: "0.1.15"
+    date: "2026-12-09"
+    version: "0.1.16"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.16 / 3.5.1 with PostgreSQL 18.7, Valkey 9.2.2 and Alpine 3.24.4 on lab single and HA; gate and paperless journeys passed on both, including OCR."
       - "completed the SSO round trip as the invited tenant and listed documents through /api/documents/"
       - "the marker text became searchable and the document downloadable"

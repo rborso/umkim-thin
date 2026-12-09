@@ -106,10 +106,21 @@ async function loginJWT(
   // the app's own local admin. PORTAL_USER/USER are the directory identities the
   // rest of the suite uses.
   const ctx = await portalSession();
-  const r = await ctx.post(`https://${host}${path}`, {
+  let r = await ctx.post(`https://${host}${path}`, {
     data: { username: cred.user, password: cred.pass },
     headers: { 'Content-Type': 'application/json' },
   });
+  // Some apps (Vikunja) rate-limit their own login endpoint. The gate legitimately
+  // logs in several times, so a journey that follows it can get 429. Honour
+  // Retry-After, then retry once; a real credential failure still fails fast.
+  for (let attempt = 0; r.status() === 429 && attempt < 2; attempt++) {
+    const retryAfter = Number(r.headers()['retry-after']) || 30;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(retryAfter, 60) * 1000));
+    r = await ctx.post(`https://${host}${path}`, {
+      data: { username: cred.user, password: cred.pass },
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   if (!r.ok()) {
     const body = (await r.text()).slice(0, 200);
     await ctx.dispose();

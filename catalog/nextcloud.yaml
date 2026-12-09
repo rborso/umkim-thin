@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/nextcloud
-  version: 0.1.22
+  version: 0.1.23
   versions:
-    - version: 0.1.22
+    - version: 0.1.23
       appVersion: 35.0.3
       channel: stable
-    - version: 0.1.21
+    - version: 0.1.22
       appVersion: 35.0.3
       channel: stable
 
@@ -132,11 +132,12 @@ verify:
     - ldap_user_visible
     - tenant_write_nextcloud
   human:
-    date: "2026-11-19"
-    version: "0.1.22"
+    date: "2026-12-09"
+    version: "0.1.23"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.23 / 35.0.3 with Collabora 26.04.6.2.1, PostgreSQL 18.7 and Valkey 9.2.2 on lab single and HA; gate and nextcloud journeys passed on both."
       - "uploaded a text file over WebDAV as the invited tenant and read it back byte-for-byte"
       - "confirmed the file appeared in a PROPFIND listing of the tenant's own root"
       - "checked that /s/<token>, /public.php and the core/dist asset paths answer without the portal (404, not a redirect to auth)"

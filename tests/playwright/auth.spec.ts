@@ -206,6 +206,10 @@ test.describe('gitea ssh', () => {
   test('git clones and pushes over the dedicated SSH port @check:git_ssh_reachable', async () => {
     test.setTimeout(120_000);
     const host = hostOf('gitea');
+    // The public SSH path is a TCP forward to Traefik's gitssh NodePort, not
+    // the HTTP proxy the web hostname resolves to. A lab that pins web hosts to
+    // the proxy sets this to the node/VIP that actually serves :30222.
+    const sshHost = process.env.UMKIM_THIN_GITEA_SSH_HOST || host;
     const port = process.env.UMKIM_THIN_GITEA_SSH_PORT || '2222';
     const suffix = `${CI_RUN}-${Date.now()}`;
     const title = `ci-ssh-${suffix}`;
@@ -242,7 +246,7 @@ test.describe('gitea ssh', () => {
         GIT_SSH_COMMAND: `ssh -i ${key} -p ${port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`,
       };
       const clone = join(dir, 'repo');
-      execFileSync('git', ['clone', `ssh://git@${host}:${port}/${admin.user}/${repo}.git`, clone], {
+      execFileSync('git', ['clone', `ssh://git@${sshHost}:${port}/${admin.user}/${repo}.git`, clone], {
         env,
         stdio: 'pipe',
       });

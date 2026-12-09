@@ -21,19 +21,19 @@ resolves; an entry that names a check nothing carries fails the static gate.
 
 | App | Auto | Chart | Human |
 |---|---|---|---|
-| actualbudget | auto-tested | 0.1.3 | - |
-| ai | auto-tested | 0.1.9 | 2026-11-21 (agent) |
-| bookstack | auto-tested | 0.1.4 | 2026-11-20 (agent) |
-| gitea | auto-tested | 0.1.23 | 2026-11-19 (agent) |
-| homebox | auto-tested | 0.1.2 | 2026-11-19 (agent) |
-| immich | auto-tested | 0.1.13 | 2026-11-19 (agent) |
-| mealie | auto-tested | 0.1.7 | 2026-11-19 (agent) |
-| nextcloud | auto-tested | 0.1.22 | 2026-11-19 (agent) |
-| paperless | auto-tested | 0.1.15 | 2026-11-19 (agent) |
-| servarr | auto-tested | 0.3.9 | 2026-11-23 (agent) |
-| sparkyfitness | auto-tested | 0.1.4 | 2026-11-19 (agent) |
-| vaultwarden | auto-tested | 0.1.3 | - |
-| vikunja | auto-tested | 0.1.3 | 2026-11-20 (agent) |
+| actualbudget | auto-tested | 0.1.4 | 2026-12-09 (agent) |
+| ai | auto-tested | 0.1.10 | 2026-12-09 (agent) |
+| bookstack | auto-tested | 0.1.5 | 2026-12-09 (agent) |
+| gitea | auto-tested | 0.1.24 | 2026-12-09 (agent) |
+| homebox | auto-tested | 0.1.2 | 2026-12-09 (agent) |
+| immich | auto-tested | 0.1.14 | 2026-12-09 (agent) |
+| mealie | auto-tested | 0.1.8 | 2026-12-09 (agent) |
+| nextcloud | auto-tested | 0.1.23 | 2026-12-09 (agent) |
+| paperless | auto-tested | 0.1.16 | 2026-12-09 (agent) |
+| servarr | auto-tested | 0.3.10 | 2026-12-09 (agent) |
+| sparkyfitness | auto-tested | 0.1.5 | 2026-12-09 (agent) |
+| vaultwarden | auto-tested | 0.1.3 | 2026-12-09 (agent) |
+| vikunja | auto-tested | 0.1.4 | 2026-12-09 (agent) |
 | wireguard | auto-tested | 0.1.8 | - |
 
 ## What each check exercises
@@ -44,7 +44,9 @@ resolves; an entry that names a check nothing carries fails the static gate.
 - `authenticated_request_reaches_app` - apps.spec.ts
 - `oidc_sso_completes` - auth.spec.ts
 
-No human pass is recorded for this app.
+Human pass 2026-12-09 by agent on chart 0.1.4 (single, ha):
+
+- 2026-12-09 lab pass: installed 0.1.4 / 26.12.0 on lab single and HA; catalog OIDC enforcement is on; gate and actualbudget journeys passed on both. Lab-only: hostAliases point at the external proxy, not the self-signed Traefik ClusterIP.
 
 ### ai
 
@@ -60,8 +62,9 @@ No human pass is recorded for this app.
 - `llm_backends_are_separate` - ci/ai-check.sh
 - `tenant_api_ai` - ai.spec.ts
 
-Human pass 2026-11-21 by agent on chart 0.1.9 (single):
+Human pass 2026-12-09 by agent on chart 0.1.10 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.10 on lab single and HA (Open WebUI v0.14.0, LiteLLM v1.113.0, llama.cpp b10088 pinned); gate and ai journeys passed on both. LiteLLM's memory limit was raised to 2 Gi (1.113.0 OOM-killed at 1 Gi); Open WebUI hostAliases point at the external proxy.
 - the earlier 0.1.7 pass on dev-single and ha-dev still holds: install, OIDC tenant sign-in, CPU mode requesting no GPU, and a non-admin minting and revoking their own key
 - 0.1.9 on the GPU host (Pascal GTX 1050 Ti, 4 GiB): sampling defaults and the layer count reach the pod spec - --temp 0.2, --top-p 0.9, --top-k 20, --min-p 0.05, --n-gpu-layers 24 all verified in the running Deployment
 - the server defaults actually apply and can still be overridden per request: six unseeded completions at the configured temp 0.2 gave 4 distinct answers, while the same six with temperature 1.9, top_p 1.0 and top_k 0 sent in the request gave 6 distinct
@@ -79,8 +82,9 @@ Human pass 2026-11-21 by agent on chart 0.1.9 (single):
 - `tenant_api_bookstack` - journeys/tenant.spec.ts
 - `bookstack_api_token_writes_page` - auth.spec.ts
 
-Human pass 2026-11-20 by agent on chart 0.1.4 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.5 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.5 / 26.12 with MariaDB 11.8.10 on lab single and HA; gate and both UI/API journeys passed on both. Lab-only: app-editor=wysiwyg, because the UI journey predates BookStack's new Lexical default editor.
 - installed from the console on dev-single and ha-dev; the post-install job created the admin and set the registration role, and the app came up with 0 restarts
 - signed in at the portal as a freshly invited tenant and completed the OIDC round trip; BookStack auto-registered the account
 - as that tenant, created a book through the app and saw it listed in the books index
@@ -96,8 +100,9 @@ Human pass 2026-11-20 by agent on chart 0.1.4 (single, ha):
 - `git_ssh_reachable` - auth.spec.ts
 - `tenant_write_gitea` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.23 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.24 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.24 with PostgreSQL 18.7 and Valkey 9.2.2 on lab single and HA; gate, journeys and the Gitea SSH clone/push check passed on both (SSH through Traefik's gitssh NodePort).
 - signed in as an invited tenant and created a private repository over the API; the owner was the directory identity, not a local account
 - deleted it again through the same API
 - branch, commit, pull request, merge, release with an asset, archive download
@@ -109,8 +114,9 @@ Human pass 2026-11-19 by agent on chart 0.1.23 (single, ha):
 - `oidc_sso_completes` - auth.spec.ts
 - `tenant_api_homebox` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.2 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.2 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.2 on lab single and HA (version unchanged; regression pass); gate and homebox journeys passed on both, with hostAliases pointed at the external proxy.
 - completed the SSO round trip as the invited tenant and read /api/v1/users/self
 - created a location and an item with a photo, searched for it, and exported the inventory
 
@@ -121,8 +127,9 @@ Human pass 2026-11-19 by agent on chart 0.1.2 (single, ha):
 - `oidc_sso_completes` - auth.spec.ts
 - `tenant_api_immich` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.13 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.14 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.14 / 3.4.2 with Valkey 9.2.2 and Alpine 3.24.4 on lab single and HA; gate and immich journeys passed on both, with hostAliases pointed at the external proxy.
 - completed the SSO round trip as the invited tenant; /api/users/me returned that identity
 - listed albums through the app API as the same user
 - uploaded photos as the admin and confirmed thumbnails were generated and originals downloaded back
@@ -134,8 +141,9 @@ Human pass 2026-11-19 by agent on chart 0.1.13 (single, ha):
 - `oidc_sso_completes` - auth.spec.ts
 - `tenant_api_mealie` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.7 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.8 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.8 / 3.32.0 with PostgreSQL 18.7 and Alpine 3.24.4 on lab single and HA; gate and mealie journeys passed on both.
 - completed the SSO round trip as the invited tenant and read /api/users/self
 - created a recipe as the app admin and searched for it by name
 
@@ -148,8 +156,9 @@ Human pass 2026-11-19 by agent on chart 0.1.7 (single, ha):
 - `ldap_user_visible` - auth.spec.ts
 - `tenant_write_nextcloud` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.22 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.23 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.23 / 35.0.3 with Collabora 26.04.6.2.1, PostgreSQL 18.7 and Valkey 9.2.2 on lab single and HA; gate and nextcloud journeys passed on both.
 - uploaded a text file over WebDAV as the invited tenant and read it back byte-for-byte
 - confirmed the file appeared in a PROPFIND listing of the tenant's own root
 - checked that /s/<token>, /public.php and the core/dist asset paths answer without the portal (404, not a redirect to auth)
@@ -161,8 +170,9 @@ Human pass 2026-11-19 by agent on chart 0.1.22 (single, ha):
 - `oidc_sso_completes` - auth.spec.ts
 - `tenant_api_paperless` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.15 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.16 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.16 / 3.5.1 with PostgreSQL 18.7, Valkey 9.2.2 and Alpine 3.24.4 on lab single and HA; gate and paperless journeys passed on both, including OCR.
 - completed the SSO round trip as the invited tenant and listed documents through /api/documents/
 - the marker text became searchable and the document downloadable
 
@@ -173,8 +183,9 @@ Human pass 2026-11-19 by agent on chart 0.1.15 (single, ha):
 - `authenticated_request_reaches_app` - apps.spec.ts
 - `tenant_ui_servarr` - journeys/tenant.spec.ts
 
-Human pass 2026-11-23 by agent on chart 0.3.9 (single):
+Human pass 2026-12-09 by agent on chart 0.3.10 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.3.10 on lab single and HA with Prowlarr 3.1.0.5799-ls171, qBittorrent 5.3.1, Sonarr 4.0.20.3014-ls329, Radarr 7.0.3.10918-ls330 and Jellyfin 12.4ubu2604-ls63. The bootstrap completed on both: Prowlarr forms auth, FlareSolverr proxy, qBittorrent download client, Sonarr/Radarr apps, whitelisted no-indexer sync. Gate and servarr journeys passed on both. Prowlarr 3.1 was checked against the upstream channel history: the old 2.7 pin was correct while 3.0.x was pre-release-only, and 3.1.0 has been stable since 2026-11-23; no bootstrap bug was involved.
 - ran the bootstrap above against the live stack: the qBittorrent limits arrived from QBITTORRENT_MAX_ACTIVE_* and were applied through setPreferences (250/90/80 in the test, then the shipped 300/100/100)
 - before the fix, three approved movies sat at 0 % while five dead torrents (seeds=0) held all five active slots for eleven days; after raising the limits and clearing them, all three started downloading
 - followed one request end to end: qBittorrent 100 % -> Radarr imported hasFile=true -> Jellyfin scan -> Seerr fired MEDIA_AVAILABLE and the request became available
@@ -187,8 +198,9 @@ Human pass 2026-11-23 by agent on chart 0.3.9 (single):
 - `oidc_sso_completes` - auth.spec.ts
 - `tenant_api_sparkyfitness` - journeys/tenant.spec.ts
 
-Human pass 2026-11-19 by agent on chart 0.1.4 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.5 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.5 / 1.13.2 with PostgreSQL 18.7 and Alpine 3.24.4 on lab single and HA; gate and sparkyfitness journeys passed on both.
 - completed the SSO round trip as the invited tenant and read /api/auth/get-session
 - confirmed the OIDC provider is registered and an anonymous API call is not served directly
 
@@ -198,7 +210,9 @@ Human pass 2026-11-19 by agent on chart 0.1.4 (single, ha):
 - `authenticated_request_reaches_app` - apps.spec.ts
 - `oidc_sso_completes` - auth.spec.ts
 
-No human pass is recorded for this app.
+Human pass 2026-12-09 by agent on chart 0.1.3 (single, ha):
+
+- 2026-12-09 lab pass: installed 0.1.3 / 1.37.5 on lab single and HA (version unchanged; regression pass); gate and vaultwarden journeys passed on both, with hostAliases pointed at the external proxy.
 
 ### vikunja
 
@@ -209,8 +223,9 @@ No human pass is recorded for this app.
 - `tenant_api_vikunja` - journeys/tenant.spec.ts
 - `vikunja_api_token_creates_task` - auth.spec.ts
 
-Human pass 2026-11-20 by agent on chart 0.1.3 (single, ha):
+Human pass 2026-12-09 by agent on chart 0.1.4 (single, ha):
 
+- 2026-12-09 lab pass: installed 0.1.4 / 2.8.0 with PostgreSQL 18.7 on lab single and HA; gate and vikunja journeys passed on both. The shared login helper now honours a 429 Retry-After, because the gate's repeated logins can trip Vikunja's rate limit before the journey.
 - installed from the console on a clean dev-single and ha-dev; the post-install job created the vikunja-admin account and the app came up with 0 restarts
 - signed in at the portal as a freshly invited tenant and completed the OIDC round trip; the app auto-registered the account and showed its project overview
 - as that tenant, created a project through the UI's API and saw it in the tenant's own project list, then deleted it

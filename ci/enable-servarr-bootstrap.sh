@@ -35,6 +35,7 @@ chart="charts/apps/servarr"
 [ -f "$chart/Chart.yaml" ] || { echo "no chart in $chart" >&2; exit 2; }
 
 ver="$(cat "$repo/VERSION")"
+chart_ver="$(sed -n 's/^version:[[:space:]]*//p' "$chart/Chart.yaml" | head -1)"
 sha="$(git rev-parse --short HEAD)"
 # Import under the same locally built reference the console uses so
 # Never/IfNotPresent finds it without a registry. The console uses the same
@@ -51,15 +52,35 @@ fi
 echo ">> importing into $TARGET's containerd"
 # The Job has no node affinity, so the image must exist on every node of the
 # target (HA would otherwise schedule it somewhere without the image).
+if [ "${SKIP_BOOTSTRAP_IMPORT:-0}" = "1" ]; then
+  echo "   import skipped (SKIP_BOOTSTRAP_IMPORT=1; the image must already be present)"
+else
 tar=/tmp/servarr-bootstrap-image.tar
-podman save -o "$tar" "$tag"
+podman save --format oci-archive -o "$tar" "$tag"
+remote_tar=/tmp/umkim-servarr-bootstrap.tar
 for h in ${SERVERS:-$VHOST}; do
-  ssh -i "$KEY" -p "$JUMP_PORT" -o StrictHostKeyChecking=no -o BatchMode=yes "$JUMP" \
-    "ssh -o StrictHostKeyChecking=no -o BatchMode=yes ${VUSER}@${h} 'sudo /usr/local/bin/k3s ctr -n k8s.io images import -'" \
-    <"$tar" >/dev/null
+  if [ "${CI_ON_JUMP:-0}" = "1" ] && \
+     ssh -i "$KEY" -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o BatchMode=yes "${VUSER}@${h}" \
+       "sudo /usr/local/bin/k3s ctr -n k8s.io images ls | grep -Fq '$tag'" >/dev/null 2>&1; then
+    echo "   already imported on $h"; continue
+  fi
+  if [ "${CI_ON_JUMP:-0}" = "1" ]; then
+    # The agent host reaches the targets directly; the jumphost hop is only for
+    # runs that start outside the lab. Import from a file: ctr's stdin path
+    # writes through /var/tmp and fails on a target with a full root disk even
+    # when the file-based import has room.
+    scp -q -i "$KEY" -o StrictHostKeyChecking=no "$tar" "${VUSER}@${h}:${remote_tar}"
+    ssh -i "$KEY" -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o BatchMode=yes "${VUSER}@${h}" \
+      "sudo /usr/local/bin/k3s ctr -n k8s.io images import --base-name localhost/umkim-thin/servarr-bootstrap ${remote_tar}; rm -f ${remote_tar}" >/dev/null
+  else
+    ssh -i "$KEY" -p "$JUMP_PORT" -o StrictHostKeyChecking=no -o BatchMode=yes "$JUMP" \
+      "ssh -o StrictHostKeyChecking=no -o BatchMode=yes ${VUSER}@${h} 'sudo /usr/local/bin/k3s ctr -n k8s.io images import -'" \
+      <"$tar" >/dev/null
+  fi
   echo "   imported on $h"
 done
 rm -f "$tar"
+fi
 
 echo ">> passwords + API keys in the servarr-bootstrap Secret"
 node_root <<EOS
@@ -115,7 +136,7 @@ echo ">> enabling the bootstrap Job on the release"
 # where the installer wrote the values file.
 pkgdir="$(mktemp -d)"
 helm package "$chart" -d "$pkgdir" >/dev/null
-pkg="$pkgdir/servarr-${ver}.tgz"
+pkg="$pkgdir/servarr-${chart_ver}.tgz"
 pkg_b64="$(base64 -w0 "$pkg")"
 rm -rf "$pkgdir"
 node_root <<EOS
@@ -123,13 +144,13 @@ set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 H=/usr/local/bin/helm
 NS=servarr
-echo '${pkg_b64}' | base64 -d > /tmp/servarr-${ver}.tgz
+echo '${pkg_b64}' | base64 -d > /tmp/servarr-${chart_ver}.tgz
 # A killed run can leave a pending operation, which blocks every later upgrade.
 st=\$("\$H" -n \$NS status servarr -o json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["status"])' 2>/dev/null || true)
 case "\$st" in
   pending-*) echo "   clearing a \$st release"; "\$H" -n \$NS rollback servarr >/dev/null 2>&1 || true ;;
 esac
-\$H upgrade servarr /tmp/servarr-${ver}.tgz -n \$NS \
+\$H upgrade servarr /tmp/servarr-${chart_ver}.tgz -n \$NS \
   --kubeconfig /etc/rancher/k3s/k3s.yaml \
   --reuse-values \
   --set bootstrap.enabled=true \

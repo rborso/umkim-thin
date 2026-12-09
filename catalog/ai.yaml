@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/ai
-  version: 0.1.9
+  version: 0.1.10
   versions:
-    - version: 0.1.9
-      appVersion: 1.83.7
+    - version: 0.1.10
+      appVersion: 1.113.0
       channel: stable
-    - version: 0.1.8
+    - version: 0.1.9
       appVersion: 1.83.7
       channel: stable
 
@@ -174,11 +174,12 @@ verify:
     - llm_backends_are_separate
     - tenant_api_ai
   human:
-    date: "2026-11-21"
-    version: "0.1.9"
+    date: "2026-12-09"
+    version: "0.1.10"
     by: agent
-    targets: [single]
+    targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.10 on lab single and HA (Open WebUI v0.14.0, LiteLLM v1.113.0, llama.cpp b10088 pinned); gate and ai journeys passed on both. LiteLLM's memory limit was raised to 2 Gi (1.113.0 OOM-killed at 1 Gi); Open WebUI hostAliases point at the external proxy."
       - "the earlier 0.1.7 pass on dev-single and ha-dev still holds: install, OIDC tenant sign-in, CPU mode requesting no GPU, and a non-admin minting and revoking their own key"
       - "0.1.9 on the GPU host (Pascal GTX 1050 Ti, 4 GiB): sampling defaults and the layer count reach the pod spec - --temp 0.2, --top-p 0.9, --top-k 20, --min-p 0.05, --n-gpu-layers 24 all verified in the running Deployment"
       - "the server defaults actually apply and can still be overridden per request: six unseeded completions at the configured temp 0.2 gave 4 distinct answers, while the same six with temperature 1.9, top_p 1.0 and top_k 0 sent in the request gave 6 distinct"

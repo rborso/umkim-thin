@@ -64,10 +64,11 @@ verify:
     - oidc_sso_completes
     - tenant_api_homebox
   human:
-    date: "2026-11-19"
+    date: "2026-12-09"
     version: "0.1.2"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.2 on lab single and HA (version unchanged; regression pass); gate and homebox journeys passed on both, with hostAliases pointed at the external proxy."
       - "completed the SSO round trip as the invited tenant and read /api/v1/users/self"
       - "created a location and an item with a photo, searched for it, and exported the inventory"

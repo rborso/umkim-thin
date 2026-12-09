@@ -12,8 +12,11 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/bookstack
-  version: 0.1.4
+  version: 0.1.5
   versions:
+    - version: 0.1.5
+      appVersion: 26.12
+      channel: stable
     - version: 0.1.4
       appVersion: 26.09.3
       channel: stable
@@ -78,11 +81,12 @@ verify:
     # not just that SSO works.
     - bookstack_api_token_writes_page
   human:
-    date: "2026-11-20"
-    version: "0.1.4"
+    date: "2026-12-09"
+    version: "0.1.5"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.5 / 26.12 with MariaDB 11.8.10 on lab single and HA; gate and both UI/API journeys passed on both. Lab-only: app-editor=wysiwyg, because the UI journey predates BookStack's new Lexical default editor."
       - "installed from the console on dev-single and ha-dev; the post-install job created the admin and set the registration role, and the app came up with 0 restarts"
       - "signed in at the portal as a freshly invited tenant and completed the OIDC round trip; BookStack auto-registered the account"
       - "as that tenant, created a book through the app and saw it listed in the books index"

@@ -13,12 +13,12 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-charts/tree/main/immich
-  version: 0.1.13
+  version: 0.1.14
   versions:
-    - version: 0.1.13
-      appVersion: 3.4.1
+    - version: 0.1.14
+      appVersion: 3.4.2
       channel: stable
-    - version: 0.1.12
+    - version: 0.1.13
       appVersion: 3.4.1
       channel: stable
 
@@ -109,11 +109,12 @@ verify:
     - oidc_sso_completes
     - tenant_api_immich
   human:
-    date: "2026-11-19"
-    version: "0.1.13"
+    date: "2026-12-09"
+    version: "0.1.14"
     by: agent
     targets: [single, ha]
     did:
+      - "2026-12-09 lab pass: installed 0.1.14 / 3.4.2 with Valkey 9.2.2 and Alpine 3.24.4 on lab single and HA; gate and immich journeys passed on both, with hostAliases pointed at the external proxy."
       - "completed the SSO round trip as the invited tenant; /api/users/me returned that identity"
       - "listed albums through the app API as the same user"
       - "uploaded photos as the admin and confirmed thumbnails were generated and originals downloaded back"

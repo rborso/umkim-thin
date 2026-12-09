@@ -436,20 +436,23 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 K=/usr/local/bin/kubectl
 if ! $K -n longhorn-system get volumes.longhorn.io >/dev/null 2>&1; then echo "SKIP"; exit 0; fi
 $K -n longhorn-system get volumes.longhorn.io -o json 2>/dev/null | jq -r '
-  .items[] | "\(.metadata.name) \(.status.robustness // "unknown")"' 2>/dev/null
+  .items[] | "\(.metadata.name) \(.status.robustness // "unknown") \(.status.state // "")"' 2>/dev/null
 EOS
 )
 if [ "$vols" = "SKIP" ] || [ -z "$vols" ]; then
   skip "no Longhorn volumes (single-node local-path target)"
 else
   total=0; faulted=0; degraded=0
-  while read -r name rob; do
+  while read -r name rob state; do
     [ -z "$name" ] && continue
     total=$((total + 1))
+    # A detached volume reports robustness "unknown"; that is normal, not a
+    # fault. Only an attached volume that is not healthy needs attention.
+    if [ "$state" = "detached" ]; then continue; fi
     case "$rob" in
       healthy) ;;
       degraded) degraded=$((degraded + 1)) ;;
-      *) faulted=$((faulted + 1)); printf '  faulted: %s (%s)\n' "$name" "$rob" ;;
+      *) faulted=$((faulted + 1)); printf '  faulted: %s (%s, %s)\n' "$name" "$rob" "${state:-unknown}" ;;
     esac
   done <<<"$vols"
   if [ "$faulted" -gt 0 ]; then

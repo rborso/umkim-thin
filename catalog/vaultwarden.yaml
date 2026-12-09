@@ -77,3 +77,11 @@ verify:
     - route_reachable
     - authenticated_request_reaches_app
     - oidc_sso_completes
+
+  human:
+    date: "2026-12-09"
+    version: "0.1.3"
+    by: agent
+    targets: [single, ha]
+    did:
+      - "2026-12-09 lab pass: installed 0.1.3 / 1.37.5 on lab single and HA (version unchanged; regression pass); gate and vaultwarden journeys passed on both, with hostAliases pointed at the external proxy."
