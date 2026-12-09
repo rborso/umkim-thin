@@ -386,14 +386,17 @@ func checkLonghorn(cfg app.Config) diagCheck {
 		return diagCheck{Name: "Longhorn", Status: "warn", Detail: "cannot parse volumes"}
 	}
 	var unhealthy []string
+	healthy := 0
 	for _, v := range body.Items {
-		if v.Status.Robustness != "" && v.Status.Robustness != "healthy" {
-			unhealthy = append(unhealthy, v.Metadata.Name+" ("+v.Status.Robustness+")")
+		if longhornAttention(v.Status.State, v.Status.Robustness) {
+			unhealthy = append(unhealthy, fmt.Sprintf("%s (%s, %s)", v.Metadata.Name, v.Status.State, v.Status.Robustness))
+		} else {
+			healthy++
 		}
 	}
 	if len(unhealthy) > 0 {
 		return diagCheck{Name: "Longhorn", Status: "warn", Detail: strings.Join(unhealthy, ", "),
 			Hint: "Open Longhorn and check replica rebuild/health before continuing."}
 	}
-	return diagCheck{Name: "Longhorn", Status: "ok", Detail: fmt.Sprintf("%d volume(s) healthy", len(body.Items))}
+	return diagCheck{Name: "Longhorn", Status: "ok", Detail: fmt.Sprintf("%d volume(s) healthy or detached", healthy)}
 }

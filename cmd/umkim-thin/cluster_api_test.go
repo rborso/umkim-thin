@@ -82,6 +82,26 @@ func TestAttachNodeUsageUsesAllocatable(t *testing.T) {
 	}
 }
 
+func TestLonghornAttention(t *testing.T) {
+	cases := []struct {
+		state, robustness string
+		want              bool
+	}{
+		{"attached", "healthy", false},
+		{"attached", "degraded", true},
+		{"attached", "faulted", true},
+		{"detached", "unknown", false},
+		{"", "unknown", false},
+		{"attached", "unknown", true},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		if got := longhornAttention(c.state, c.robustness); got != c.want {
+			t.Errorf("longhornAttention(%q, %q) = %v, want %v", c.state, c.robustness, got, c.want)
+		}
+	}
+}
+
 func TestParseLonghornDisks(t *testing.T) {
 	raw := `{"items":[
 	  {"metadata":{"name":"node1"},"status":{"diskStatus":{

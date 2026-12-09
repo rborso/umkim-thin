@@ -3062,8 +3062,10 @@ async function loadCluster() {
     if (!vols.length) {
       longhorn.textContent = 'Longhorn is not installed or the console cannot read its volumes.';
     } else {
-      const unhealthy = vols.filter(v => v.robustness && v.robustness !== 'healthy');
+      const unhealthy = vols.filter(v => v.attention);
+      const detached = vols.filter(v => v.state === 'detached').length;
       longhorn.textContent = `${vols.length} Longhorn volume(s), ${vols.length - unhealthy.length} healthy` +
+        (detached ? ` (${detached} detached)` : '') +
         (unhealthy.length ? `, ${unhealthy.length} need attention: ` + unhealthy.map(v => v.name).join(', ') : '') + '.';
     }
     const disks = data.disks || [];

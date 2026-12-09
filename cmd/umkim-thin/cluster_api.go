@@ -47,6 +47,7 @@ type longhornVolume struct {
 	Name       string `json:"name"`
 	State      string `json:"state,omitempty"`
 	Robustness string `json:"robustness,omitempty"`
+	Attention  bool   `json:"attention,omitempty"`
 }
 
 type diskUsage struct {
@@ -268,9 +269,24 @@ func collectLonghorn(cfg app.Config) []longhornVolume {
 	vols := make([]longhornVolume, 0, len(body.Items))
 	for _, v := range body.Items {
 		vols = append(vols, longhornVolume{Name: v.Metadata.Name, State: v.Status.State,
-			Robustness: v.Status.Robustness})
+			Robustness: v.Status.Robustness,
+			Attention:  longhornAttention(v.Status.State, v.Status.Robustness)})
 	}
 	return vols
+}
+
+// longhornAttention reports whether a volume needs a human look. Longhorn
+// reports robustness "unknown" for a volume that is simply detached (not
+// mounted by a pod), which is normal; only an attached volume with a
+// non-healthy robustness is a problem.
+func longhornAttention(state, robustness string) bool {
+	if robustness == "" || robustness == "healthy" {
+		return false
+	}
+	if robustness == "unknown" && (state == "detached" || state == "") {
+		return false
+	}
+	return true
 }
 
 // collectDiskUsage prefers the single-node host agent (real filesystems, NFS

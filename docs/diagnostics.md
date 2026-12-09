@@ -18,7 +18,7 @@ never sends email, and never returns credentials.
 | Nodes | checks every Kubernetes node is Ready |
 | CPU and memory | reads `kubectl top node` (k3s metrics-server) and compares each node's usage with its **allocatable** CPU/memory; warns at 80%, fails at 90%. Reports `info` when metrics-server is absent |
 | Disk | reads the single-node storage agent's mounted filesystems, or Longhorn's per-node disk status on HA; warns at 85% used, fails at 95%. Reports `info` with no usage source |
-| Longhorn | reads `volumes.longhorn.io` when the CRD is present and warns on non-healthy robustness |
+| Longhorn | reads `volumes.longhorn.io` when the CRD is present and warns on an **attached** volume with non-healthy robustness. A detached volume reports robustness `unknown` by design and is ignored |
 
 `GET /api/diagnostics` caches the result for 60 seconds; `?refresh=1` runs it
 again. The UI's **Run checks** button always refreshes.
