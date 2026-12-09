@@ -86,6 +86,15 @@ type Config struct {
 	// then publishes plain HTTP on its "web" entrypoint and requests no ACME
 	// certificates; the public URLs are still https://<host>.
 	ExternalProxy bool
+	// ExternalProxyAddr is the address of the TLS-terminating proxy in front
+	// of Traefik. OIDC apps call the portal's public name during discovery;
+	// pointing that host alias at the proxy means they see the real
+	// certificate, not Traefik's self-signed default (external-proxy mode
+	// leaves Traefik serving plain HTTP/default TLS).
+	ExternalProxyAddr string
+	// ExternalProxyTrustedIPs is the configured source list; the first entry
+	// is used when ExternalProxyAddr is not set (older installs).
+	ExternalProxyTrustedIPs string
 
 	// Console and on-demand bootstrap. The console image is the source of the
 	// pinned bootstrap build context, so the builder never accepts one from a
@@ -189,6 +198,8 @@ func ConfigFromEnv() Config {
 		WGNamespace:                   env("UMKIM_THIN_WG_NAMESPACE", "wireguard"),
 		WGVPNDNSConfigMap:             env("UMKIM_THIN_WG_VPN_DNS_CONFIGMAP", "wireguard-vpn-dns"),
 		ExternalProxy:                 boolEnv("UMKIM_THIN_EXTERNAL_PROXY", false),
+		ExternalProxyAddr:             env("UMKIM_THIN_EXTERNAL_PROXY_ADDR", ""),
+		ExternalProxyTrustedIPs:       env("UMKIM_THIN_EXTERNAL_PROXY_TRUSTED_IPS", ""),
 
 		ConsoleImage:     env("UMKIM_THIN_CONSOLE_IMAGE", "localhost/umkim-thin:dev"),
 		BootstrapImage:   env("UMKIM_THIN_BOOTSTRAP_IMAGE", "localhost/umkim-thin/servarr-bootstrap"),

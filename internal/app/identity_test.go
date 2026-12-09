@@ -43,3 +43,17 @@ func TestHashClientSecretAdaptedBase64(t *testing.T) {
 		t.Fatalf("hash does not use the adapted alphabet: %q", h)
 	}
 }
+
+func TestFirstProxyIP(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"172.16.10.100/32", "172.16.10.100"},
+		{"172.16.10.100/32, 10.0.0.5/32", "172.16.10.100"},
+		{" 10.0.0.5 ", "10.0.0.5"},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := firstProxyIP(c.in); got != c.want {
+			t.Errorf("firstProxyIP(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

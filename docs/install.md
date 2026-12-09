@@ -159,16 +159,16 @@ somewhere in front of the cluster, e.g. a proxy on `dev.example.com` holding
   NodePort from serving on nodes without a local Traefik endpoint, so point
   the proxy at the node(s) that run Traefik, or at several with failover.
   The VIP works only when the VIP holder runs Traefik; otherwise use the
-  `insecure=true` trust (no allowlist) and keep the `web` entrypoint reachable
-  solely by the proxy.
-- Without a trusted-IP allowlist (the default), Traefik keeps `Cluster` policy
-  and accepts forwarded headers from any source (`forwardedHeaders.insecure`).
-  That is safe only while `web` is reachable solely by the proxy.
-- URLs the platform prints and stores stay `https://<host>`: the front proxy is
-  what makes them https.
-- The VPN routes are unchanged: they stay on the internal `vpn` entrypoint and
-  keep TLS, because the WireGuard gateway terminates at Traefik inside the
-  cluster.
+  node addresses (see [the quickstart](../docs/quickstart/11-ha-install.md)).
+- **OIDC discovery must reach the proxy's certificate.** In external-proxy
+  mode, the console points an app's public-name and portal host aliases at
+  `--external-proxy-addr` (`external_proxy_addr`, default: the first trusted
+  proxy IP) instead of Traefik's ClusterIP. Without this, the app fetches
+  Authelia's discovery over Traefik's self-signed default certificate and
+  OIDC login fails with `CERTIFICATE_VERIFY_FAILED`. The old
+  `--external-proxy-trusted-ips`-only installs still work when the console
+  can read that first address; set the address explicitly for HA or a
+  NAT-translated proxy.
 
 The proxy must preserve the request `Host` (virtual hosting depends on it) and
 set `X-Forwarded-Proto: https` so apps that build absolute URLs get the right

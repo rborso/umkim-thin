@@ -145,12 +145,19 @@ single-node and HA clusters, one app at a time and in parallel on both, on
 The per-app `verify.human` blocks now carry the 2026-12-09 date, the new chart
 version and `targets: [single, ha]`.
 
-Lab-only fixes that the product path does not need, but the external-proxy lab
-does:
+Product fix surfaced by the lab, now in the tree:
 
-- OIDC apps' `hostAliases` point at the external proxy (`172.16.10.100`), because
-  the default Traefik ClusterIP serves its self-signed certificate in
-  external-proxy mode. A chart/installer fix for this is still a follow-up.
+- OIDC apps' `hostAliases` use `UMKIM_THIN_EXTERNAL_PROXY_ADDR` in
+  external-proxy mode. `install.sh` derives it from the first trusted proxy IP
+  (`--external-proxy-addr` overrides), the HA console template forwards
+  `external_proxy_addr`, and `applyHostAliases` falls back to the first
+  trusted IP for older installs. This removes the per-app runtime patch used
+  during verification; the default is still Traefik's ClusterIP when no proxy
+  address is available.
+
+Environment/lab fixes that the product path does not need:
+
+
 - The proxy nginx now listens on port 80 and redirects to HTTPS, so the *arr
   forms-auth `http://…/login` redirect works from the pinned lab hosts.
 - The *arr `ExternalUrl` env/doc setting did not change the forms-auth redirect;

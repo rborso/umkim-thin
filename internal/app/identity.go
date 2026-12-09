@@ -444,7 +444,7 @@ func (in *Installer) applyOIDCValues(e catalog.Entry, values map[string]any, cli
 // applyHostAliases points the app's own public hosts (and the portal, for OIDC)
 // at Traefik inside the cluster, so self-referential calls resolve.
 func (in *Installer) applyHostAliases(e catalog.Entry, values map[string]any, ctx siteContext) {
-	ip := in.traefikClusterIP()
+	ip := in.hostAliasIP()
 	if ip == "" {
 		return
 	}
@@ -461,6 +461,41 @@ func (in *Installer) applyHostAliases(e catalog.Entry, values map[string]any, ct
 		return
 	}
 	set(values, "hostAliases", []any{map[string]any{"ip": ip, "hostnames": hosts}})
+}
+
+// hostAliasIP is the address an app's own public host resolves to inside the
+// cluster. In external-proxy mode the public certificate belongs to the proxy;
+// pointing at Traefik would give the app a self-signed certificate during OIDC
+// discovery (the bug this fixes). Older installs fall back to the first
+// external_proxy_trusted_ips entry, then to Traefik.
+func (in *Installer) hostAliasIP() string {
+	if in.cfg.ExternalProxy {
+		if addr := strings.TrimSpace(in.cfg.ExternalProxyAddr); addr != "" {
+			return addr
+		}
+		if addr := firstProxyIP(in.cfg.ExternalProxyTrustedIPs); addr != "" {
+			return addr
+		}
+	}
+	return in.traefikClusterIP()
+}
+
+// firstProxyIP returns the address part of the first trusted proxy entry
+// ("172.16.10.100/32, 10.0.0.5" -> "172.16.10.100").
+func firstProxyIP(list string) string {
+	for _, part := range strings.Split(list, ",") {
+		ip := strings.TrimSpace(part)
+		if ip == "" {
+			continue
+		}
+		if i := strings.IndexByte(ip, '/'); i >= 0 {
+			ip = ip[:i]
+		}
+		if ip != "" {
+			return ip
+		}
+	}
+	return ""
 }
 
 func (in *Installer) traefikClusterIP() string {

@@ -188,6 +188,13 @@ if [ -n "${external_proxy_trusted_ips:-}" ]; then
       done
   } >> "$stage/ansible/group_vars/all/99-local.yml"
 fi
+# The console's OIDC host alias must point at the proxy, not Traefik, so derive
+# its address from the first trusted source when the environment does not give
+# one explicitly.
+if [ -z "${external_proxy_addr:-}" ] && [ -n "${external_proxy_trusted_ips:-}" ]; then
+  external_proxy_addr=$(printf '%s' "${external_proxy_trusted_ips}" | cut -d, -f1 | sed 's#/.*##' | tr -d '[:space:]')
+fi
+[ -n "${external_proxy_addr:-}" ] && printf 'external_proxy_addr: "%s"\n' "${external_proxy_addr}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${traefik_external_traffic_policy:-}" ] && printf 'traefik_external_traffic_policy: "%s"\n' "${traefik_external_traffic_policy}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${longhorn_replica_count:-}" ] && printf 'longhorn_replica_count: %s\n' "${longhorn_replica_count}" >> "$stage/ansible/group_vars/all/99-local.yml"
 [ -n "${longhorn_extra_disk:-}" ] && printf 'longhorn_extra_disk: "%s"\n' "${longhorn_extra_disk}" >> "$stage/ansible/group_vars/all/99-local.yml"

@@ -77,6 +77,10 @@ external_proxy: false
 # the request as https. Leave empty and Traefik uses the TCP peer scheme, so
 # forward-auth rejects the target URL as insecure.
 external_proxy_trusted_ips: []
+# Concrete proxy address for in-cluster OIDC host aliases. Empty derives the
+# first trusted IP; set it when that list is not usable (for example a proxy
+# that reaches Traefik over a NAT address).
+external_proxy_addr: ""
 # Traefik Service traffic policy. Empty keeps Cluster, where a NodePort
 # rewrites the proxy's source to the node address (the template adds those node
 # addresses to the trusted list). Set Local only when the proxy targets the

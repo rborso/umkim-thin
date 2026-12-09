@@ -61,6 +61,10 @@ EXTERNAL_PROXY="${UMKIM_THIN_EXTERNAL_PROXY:-}"
 # Optional source addresses of that proxy ("10.0.0.5,10.0.0.6"); empty trusts
 # forwarded headers from any source on web/websecure.
 EXTERNAL_PROXY_TRUSTED_IPS="${UMKIM_THIN_EXTERNAL_PROXY_TRUSTED_IPS:-}"
+# Concrete address of the proxy, used for in-cluster OIDC host aliases. Defaults
+# to the first trusted IP; set it explicitly when the proxy name is not one of
+# the source addresses.
+EXTERNAL_PROXY_ADDR="${UMKIM_THIN_EXTERNAL_PROXY_ADDR:-}"
 # Traefik Service traffic policy. Empty keeps Cluster, which is what the
 # trusted-address list assumes (NodePort rewrites the source to a node address).
 EXTERNAL_TRAFFIC_POLICY="${UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY:-}"
@@ -148,6 +152,11 @@ Options:
                         trusts this node's addresses when a NodePort rewrites the
                         source. Empty trusts any source (safe only while web is
                         reachable solely by the proxy).
+  --external-proxy-addr <ip>
+                        Address of the front proxy used for the in-cluster OIDC
+                        host aliases (default: the first trusted IP). Pointing
+                        the alias at the proxy gives the app the public
+                        certificate instead of Traefik's self-signed one.
   --external-traffic-policy <Cluster|Local>
                         Traefik Service traffic policy. With
                         --external-proxy-trusted-ips the installer forces Local:
@@ -222,6 +231,8 @@ while [ $# -gt 0 ]; do
     --no-external-proxy) EXTERNAL_PROXY=false; shift ;;
     --external-proxy-trusted-ips) EXTERNAL_PROXY_TRUSTED_IPS="${2:?--external-proxy-trusted-ips needs a value}"; EXTERNAL_PROXY=true; shift 2 ;;
     --external-proxy-trusted-ips=*) EXTERNAL_PROXY_TRUSTED_IPS="${1#*=}"; EXTERNAL_PROXY=true; shift ;;
+    --external-proxy-addr) EXTERNAL_PROXY_ADDR="${2:?--external-proxy-addr needs a value}"; EXTERNAL_PROXY=true; shift 2 ;;
+    --external-proxy-addr=*) EXTERNAL_PROXY_ADDR="${1#*=}"; EXTERNAL_PROXY=true; shift ;;
     --external-traffic-policy) EXTERNAL_TRAFFIC_POLICY="${2:?--external-traffic-policy needs Cluster or Local}"; shift 2 ;;
     --external-traffic-policy=*) EXTERNAL_TRAFFIC_POLICY="${1#*=}"; shift ;;
     --reuse-k3s)       REUSE_K3S=1; shift ;;
@@ -373,6 +384,12 @@ reuse_previous_values() {
       EXTERNAL_PROXY_TRUSTED_IPS="$got"
     fi
   fi
+  if [ -z "$EXTERNAL_PROXY_ADDR" ]; then
+    got=$(sed -n 's/^UMKIM_THIN_EXTERNAL_PROXY_ADDR=//p' "$cfg" | head -1)
+    if [ -n "$got" ]; then
+      EXTERNAL_PROXY_ADDR="$got"
+    fi
+  fi
   if [ -z "$EXTERNAL_TRAFFIC_POLICY" ]; then
     got=$(sed -n 's/^UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY=//p' "$cfg" | head -1)
     if [ -n "$got" ]; then
@@ -445,6 +462,10 @@ validate_inputs() {
        [ -z "$(printf '%s' "$TRUSTED_MANAGEMENT_CIDRS" | tr -d ' ,')" ]; then
       warn "trusted management is enabled but has no CIDRs; disabling the management bypass"
       TRUSTED_MANAGEMENT_ENABLED=false
+    fi
+    if [ -z "$EXTERNAL_PROXY_ADDR" ] && external_proxy_enabled; then
+      EXTERNAL_PROXY_ADDR=$(printf '%s' "$EXTERNAL_PROXY_TRUSTED_IPS" | tr ',' '\n' |
+        awk 'NF {print $1; exit}' | sed 's#/.*##')
     fi
     [ -n "$ZONE" ] || die "--zone is required on a first install (an existing install reuses it from $STATE_DIR/config.env)"
     [ -n "$EMAIL" ] || die "--email is required on a first install (an existing install reuses it)"
@@ -1030,6 +1051,7 @@ UMKIM_THIN_TRUSTED_MANAGEMENT_EXCLUDE_CIDRS=${TRUSTED_MANAGEMENT_EXCLUDE_CIDRS:-
 # forwards plain HTTP to the web entrypoint. Sticky across re-runs.
 UMKIM_THIN_EXTERNAL_PROXY=$(external_proxy_bool)
 UMKIM_THIN_EXTERNAL_PROXY_TRUSTED_IPS=$EXTERNAL_PROXY_TRUSTED_IPS
+UMKIM_THIN_EXTERNAL_PROXY_ADDR=$EXTERNAL_PROXY_ADDR
 UMKIM_THIN_EXTERNAL_TRAFFIC_POLICY=$EXTERNAL_TRAFFIC_POLICY
 EOF
   chmod 644 "$STATE_DIR/config.env"
