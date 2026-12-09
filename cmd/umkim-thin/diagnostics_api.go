@@ -234,16 +234,41 @@ func checkIdentity(cfg app.Config) diagCheck {
 	if err := json.Unmarshal([]byte(out), &body); err != nil {
 		return diagCheck{Name: "Identity", Status: "fail", Detail: "cannot parse identity pods"}
 	}
-	var notReady []string
+	pods := make([]identityPod, 0, len(body.Items))
 	for _, p := range body.Items {
-		if p.Status.Phase != "Running" && p.Status.Phase != "Succeeded" {
-			notReady = append(notReady, p.Metadata.Name+" ("+p.Status.Phase+")")
-		}
+		pods = append(pods, identityPod{Name: p.Metadata.Name, Phase: p.Status.Phase})
 	}
+	running, completed, notReady := identitySummary(pods)
 	if len(notReady) > 0 {
 		return diagCheck{Name: "Identity", Status: "fail", Detail: strings.Join(notReady, ", ")}
 	}
-	return diagCheck{Name: "Identity", Status: "ok", Detail: fmt.Sprintf("%d pod(s) running", len(body.Items))}
+	detail := fmt.Sprintf("%d pod(s) running", running)
+	if completed > 0 {
+		detail += fmt.Sprintf(", %d completed job pod(s)", completed)
+	}
+	return diagCheck{Name: "Identity", Status: "ok", Detail: detail}
+}
+
+type identityPod struct {
+	Name  string
+	Phase string
+}
+
+// identitySummary separates long-running workloads from the identity stack's
+// bootstrap/maintenance Jobs (bind account, group sync). Completed Jobs are
+// healthy, not zero extra replicas.
+func identitySummary(pods []identityPod) (running, completed int, notReady []string) {
+	for _, p := range pods {
+		switch p.Phase {
+		case "Running":
+			running++
+		case "Succeeded":
+			completed++
+		default:
+			notReady = append(notReady, p.Name+" ("+p.Phase+")")
+		}
+	}
+	return running, completed, notReady
 }
 
 func checkNodes(cfg app.Config) diagCheck {

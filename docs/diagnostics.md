@@ -14,7 +14,7 @@ never sends email, and never returns credentials.
 | SMTP | reads the `umkim-thin-smtp` Secret and reports the transport/from; does not send |
 | Storage | lists the cluster's StorageClasses |
 | Backups | lists archives and warns when the newest is older than 7 days or there are none |
-| Identity | checks LLDAP/Authelia/Valkey pods are Running (completed Jobs are ignored) |
+| Identity | checks LLDAP/Authelia/Valkey pods are Running; completed bootstrap/maintenance Jobs are reported separately, and anything Pending/Failed fails the check |
 | Nodes | checks every Kubernetes node is Ready |
 | CPU and memory | reads `kubectl top node` (k3s metrics-server) and compares each node's usage with its **allocatable** CPU/memory; warns at 80%, fails at 90%. Reports `info` when metrics-server is absent |
 | Disk | reads the single-node storage agent's mounted filesystems, or Longhorn's per-node disk status on HA; warns at 85% used, fails at 95%. Reports `info` with no usage source |

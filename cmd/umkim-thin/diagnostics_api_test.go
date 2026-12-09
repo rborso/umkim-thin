@@ -51,3 +51,24 @@ func TestSanitizeTLSError(t *testing.T) {
 		t.Fatalf("short error = %q", done)
 	}
 }
+
+func TestIdentitySummarySeparatesCompletedJobs(t *testing.T) {
+	pods := []identityPod{
+		{Name: "lldap", Phase: "Running"},
+		{Name: "authelia", Phase: "Running"},
+		{Name: "bind", Phase: "Succeeded"},
+		{Name: "sync", Phase: "Succeeded"},
+	}
+	running, completed, notReady := identitySummary(pods)
+	if running != 2 || completed != 2 || len(notReady) != 0 {
+		t.Fatalf("summary = %d running, %d completed, %v notReady", running, completed, notReady)
+	}
+
+	running, completed, notReady = identitySummary([]identityPod{
+		{Name: "authelia", Phase: "Pending"},
+		{Name: "valkey", Phase: "Failed"},
+	})
+	if running != 0 || completed != 0 || len(notReady) != 2 {
+		t.Fatalf("summary = %d running, %d completed, %v notReady", running, completed, notReady)
+	}
+}
