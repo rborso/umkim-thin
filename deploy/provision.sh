@@ -134,6 +134,14 @@ pub_web: ${pub_web}
 pub_tls: ${pub_tls}
 pub_wg: ${pub_wg}
 lab_cidr: ${lab_cidr}
+# Forward the cluster CIDRs too: the k3s role renders cluster-cidr from
+# pod_cidr, the Calico role pins its IP pool to it, the firewall role trusts
+# it, and the netpol role allows it. Omitting these silently fell back to the
+# defaults (10.244/16), which breaks any cluster installed with k3s's own
+# 10.42 pod CIDR — the apiserver rejects the node's existing allocation and
+# k3s crash-loops.
+pod_cidr: "${pod_cidr:-10.244.0.0/16}"
+service_cidr: "${service_cidr:-10.43.0.0/16}"
 k3s_channel: ${k3s_channel}
 k3s_version: "${k3s_version}"
 wg_endpoint: "${wg_endpoint}"
