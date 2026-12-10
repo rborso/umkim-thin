@@ -48,7 +48,7 @@ test.describe('books library (optional servarr components)', () => {
     const wanted = await ctx.request.get(`${base}/api/v1/book?status=wanted`, {
       headers: { 'X-Requested-With': 'bindery-ui' },
     });
-    expect(wanted.status(), 'wanted list')->toBe(200);
+    expect(wanted.status(), 'wanted list').toBe(200);
     const books = (await wanted.json()) as Array<{ title?: string }>;
     expect(Array.isArray(books) ? books.some((b) => b.title === title) : false,
       'the requested book is in the wanted list').toBe(true);
