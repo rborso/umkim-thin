@@ -34,7 +34,7 @@ resolves; an entry that names a check nothing carries fails the static gate.
 | sparkyfitness | auto-tested | 0.1.5 | 2026-12-09 (agent) |
 | vaultwarden | auto-tested | 0.1.3 | 2026-12-09 (agent) |
 | vikunja | auto-tested | 0.1.4 | 2026-12-09 (agent) |
-| wireguard | auto-tested | 0.1.8 | - |
+| wireguard | auto-tested | 0.1.9 | - |
 
 ## What each check exercises
 
