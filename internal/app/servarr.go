@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rborso/umkim-thin/internal/catalog"
+	"gopkg.in/yaml.v3"
 )
 
 // The media stack is the only app with a post-install configuration Job: it
@@ -673,8 +674,16 @@ spec:
         - name: build
           image: %q
           imagePullPolicy: IfNotPresent
+          # Bound the build: on a single-node install an unbounded kaniko
+          # once starved etcd/kubelet into lease timeouts and restart-looped
+          # k3s mid-import. A build that exceeds the limit fails as a Job
+          # instead of taking the control plane with it.
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "4", memory: 6Gi}
           env:
             - {name: TAG, value: %q}
+            - {name: GOMEMLIMIT, value: "5GiB"}
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
@@ -728,6 +737,48 @@ spec:
 		time.Sleep(5 * time.Second)
 	}
 	return fmt.Errorf("the bootstrap build timed out; see %s/%s", ns, bootstrapBuildName)
+}
+
+// preserveServarrBooks copies the live apps.bindery/calibreweb enabled flags
+// from the current release into the values being installed. Books are enabled
+// by Helm values, not by the catalog, so without this a console upgrade
+// re-renders them back off. Best-effort: a release that cannot be read keeps
+// the catalog defaults.
+func (in *Installer) preserveServarrBooks(values map[string]any, step func(string, ...any)) {
+	out, err := in.run(in.cfg.Helm, "get", "values", ServarrApp,
+		"--namespace", ServarrNamespace, "--kubeconfig", in.cfg.Kubeconfig, "-o", "yaml")
+	if err != nil {
+		return
+	}
+	for key, enabled := range servarrBooksFromValues(out) {
+		set(values, "apps."+key+".enabled", enabled)
+		state := "disabled"
+		if enabled {
+			state = "enabled"
+		}
+		step("keeping books component %s %s", key, state)
+	}
+}
+
+// servarrBooksFromValues extracts the bindery/calibreweb enabled flags a
+// release was installed with. Keys absent from the values keep their catalog
+// default and are not returned.
+func servarrBooksFromValues(raw string) map[string]bool {
+	var v struct {
+		Apps map[string]struct {
+			Enabled bool `yaml:"enabled"`
+		} `yaml:"apps"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &v); err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, key := range []string{"bindery", "calibreweb"} {
+		if app, ok := v.Apps[key]; ok {
+			out[key] = app.Enabled
+		}
+	}
+	return out
 }
 
 // enableBootstrap upgrades the release with the chart's post-install Job

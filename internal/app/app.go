@@ -366,6 +366,9 @@ type siteContext struct {
 	configClass     string
 	mediaClass      string
 	mediaAccessMode string
+	// trustedProxies is the comma-separated source list header-trusting apps
+	// (Bindery proxy auth) accept identity headers from; see trustedProxies().
+	trustedProxies  string
 	publicHosts     map[string]string // route key -> public hostname
 	hosts           map[string]string // route key -> effective primary host
 	vpnHosts        map[string]string // route key -> host for the VPN path
@@ -431,6 +434,7 @@ func (in *Installer) context(e catalog.Entry, opts Options) (siteContext, error)
 		trustedMgmt:     map[string]bool{},
 		trustedVPN:      map[string]bool{},
 		trustedSameHost: map[string]bool{},
+		trustedProxies:  in.trustedProxies(),
 	}
 	if in.cfg.TrustedAccessEnabled {
 		if err := validateManagementCIDRs(in.cfg.TrustedManagementCIDRs); err != nil {
@@ -617,7 +621,55 @@ func certificateAllowed(r catalog.Route, v string) bool {
 	return false
 }
 
+// trustedProxies is the source list proxy-auth apps accept identity headers
+// from: the pod CIDR, plus the node IP on single-node installs. There
+// servicelb hairpins Traefik's connections back through the node address, so
+// the peer Bindery sees is the node IP, not a pod IP inside the pod CIDR, and
+// every proxied login is rejected as coming from an untrusted source.
+func (in *Installer) trustedProxies() string {
+	if in.cfg.HA {
+		return in.cfg.PodCIDR
+	}
+	return trustedProxyList(in.cfg.PodCIDR, in.nodeInternalIP())
+}
+
+// nodeInternalIP returns the first node's InternalIP, or "" when the cluster
+// cannot be queried (fresh install before the API is up, tests).
+func (in *Installer) nodeInternalIP() string {
+	out, err := in.run(in.cfg.Kubectl, "get", "nodes",
+		"-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
+	if err != nil {
+		return ""
+	}
+	ip := strings.TrimSpace(out)
+	if _, err := netip.ParseAddr(ip); err != nil {
+		return ""
+	}
+	return ip
+}
+
+// trustedProxyList appends the node IP as a host route unless the pod CIDR
+// already covers it.
+func trustedProxyList(podCIDR, nodeIP string) string {
+	addr, err := netip.ParseAddr(nodeIP)
+	if err != nil {
+		return podCIDR
+	}
+	if prefix, err := netip.ParsePrefix(podCIDR); err == nil && prefix.Contains(addr) {
+		return podCIDR
+	}
+	bits := 128
+	if addr.Is4() {
+		bits = 32
+	}
+	return podCIDR + "," + nodeIP + "/" + strconv.Itoa(bits)
+}
+
 func (in *Installer) repl(e catalog.Entry, c siteContext) map[string]string {
+	trusted := c.trustedProxies
+	if trusted == "" {
+		trusted = in.cfg.PodCIDR
+	}
 	return map[string]string{
 		"{{ .zone }}":                    c.zone,
 		"{{ .host }}":                    c.primary,
@@ -631,6 +683,7 @@ func (in *Installer) repl(e catalog.Entry, c siteContext) map[string]string {
 		"{{ .storage.mediaAccessMode }}": c.mediaAccessMode,
 		"{{ .cluster.serviceCIDR }}":     in.cfg.ServiceCIDR,
 		"{{ .cluster.podCIDR }}":         in.cfg.PodCIDR,
+		"{{ .cluster.trustedProxies }}":  trusted,
 		"{{ .cluster.dnsServiceIP }}":    in.cfg.DNSServiceIP,
 	}
 }
@@ -1015,6 +1068,11 @@ func (in *Installer) Install(e catalog.Entry, opts Options) (Result, error) {
 				"maxActiveUploads":      l.MaxActiveUploads,
 				"dontCountSlowTorrents": l.DontCountSlowTorrents,
 			})
+		}
+		if opts.Upgrade {
+			// Books are opt-in Helm values, not catalog defaults: keep the
+			// live toggles, or a console upgrade silently disables them.
+			in.preserveServarrBooks(values, opts.step)
 		}
 	}
 	if e.Auth.LDAP {

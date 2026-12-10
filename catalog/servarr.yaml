@@ -187,8 +187,10 @@ values:
   apps:
     bindery:
       env:
-        # Bindery proxy auth only trusts Remote-User from the portal's pod CIDR.
-        BINDERY_TRUSTED_PROXY: "{{ .cluster.podCIDR }}"
+        # Bindery proxy auth only trusts Remote-User from these sources: the
+        # pod CIDR, plus the node IP on single-node installs where servicelb
+        # presents the node address as the peer (see trustedProxies).
+        BINDERY_TRUSTED_PROXY: "{{ .cluster.trustedProxies }}"
     qbittorrent:
       # The chart default is 5Gi. The active config is a few hundred MiB; keep
       # the Longhorn nominal request small and let Advanced resize it if needed.
