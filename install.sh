@@ -765,16 +765,19 @@ install_k3s() {
 }
 
 install_helm() {
+  local current=""
   if [ -x /usr/local/bin/helm ]; then
     HELM=/usr/local/bin/helm
-    info "helm: $("$HELM" version --short 2>/dev/null || echo present)"
-    return 0
-  fi
-  if command -v helm >/dev/null 2>&1; then
+    current=$("$HELM" version --short 2>/dev/null || true)
+  elif command -v helm >/dev/null 2>&1; then
     HELM=$(type -P helm)
-    info "helm: $("$HELM" version --short 2>/dev/null || echo present)"
-    return 0
+    current=$("$HELM" version --short 2>/dev/null || true)
   fi
+  # A pinned Helm is part of the platform. Do not keep an older host binary just
+  # because one exists: the release bump must reach an existing install too.
+  case "$current" in
+    v${HELM_VERSION}*|${HELM_VERSION}*) info "helm: $current"; return 0 ;;
+  esac
   log "installing helm $HELM_VERSION"
   local arch tmp tarball
   case "$(uname -m)" in

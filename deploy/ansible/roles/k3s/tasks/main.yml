@@ -173,8 +173,20 @@
     path: /usr/local/bin/helm
   register: helm_bin
 
+- name: read the installed helm version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/helm version --short
+  register: helm_installed
+  changed_when: false
+  failed_when: false
+  when: helm_bin.stat.exists
+
+# The pinned Helm is a platform component: upgrade an existing host binary when
+# the release moves, not only when none is present.
 - name: install helm
-  when: not helm_bin.stat.exists
+  when: >-
+    not helm_bin.stat.exists or
+    helm_version not in (helm_installed.stdout | default(''))
   block:
     - name: download helm
       ansible.builtin.get_url:
