@@ -32,6 +32,16 @@ advertise-address: {{ ansible_default_ipv4.address }}
 # Calico is the CNI and the NetworkPolicy engine.
 flannel-backend: none
 disable-network-policy: true
+# The packaged gateway-api-crd addon renders its install Job with
+# --server-side=false --force-conflicts=true. Current Helm rejects that
+# combination on the upgrade path ("forceConflicts enabled when
+# serverSideApply disabled"), so on an upgraded node the release wedges in
+# `failed` and the helm-controller retries it every few seconds indefinitely.
+# Nothing in the platform uses Gateway API resources (Traefik runs on the
+# traefik.io CRDs from traefik-crd), and disabling the addon leaves any CRDs
+# already installed in place, so disable it rather than fight the retry loop.
+disable:
+  - gateway-api-crd
 # Align k3s's advertised ranges with the CNI (Calico's pool is pod_cidr).
 cluster-cidr: {{ pod_cidr }}
 service-cidr: {{ service_cidr }}
