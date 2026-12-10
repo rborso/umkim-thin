@@ -1,5 +1,5 @@
 ---
-calico_version: v3.31.3
+calico_version: v3.33.1
 calico_manifest_url: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/calico.yaml"
 calico_kubeconfig: /etc/rancher/k3s/k3s.yaml
 calico_rollout_timeout: 600

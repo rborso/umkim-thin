@@ -7,14 +7,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -o /out/umkim-thin ./cmd/umkim-thin
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 LABEL org.opencontainers.image.title="umkim-thin" \
       org.opencontainers.image.description="Single-cluster self-hosted app platform console" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/rborso/umkim-thin"
 
-ARG HELM_VERSION=3.16.3
-ARG KUBECTL_VERSION=1.32.0
+ARG HELM_VERSION=3.22.2
+ARG KUBECTL_VERSION=1.37.3
 RUN set -eux; \
     apk add --no-cache ca-certificates bash curl tzdata nfs-utils; \
     adduser -D -H -u 65532 -s /sbin/nologin app; \

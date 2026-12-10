@@ -204,7 +204,7 @@ func ConfigFromEnv() Config {
 		ConsoleImage:     env("UMKIM_THIN_CONSOLE_IMAGE", "localhost/umkim-thin:dev"),
 		BootstrapImage:   env("UMKIM_THIN_BOOTSTRAP_IMAGE", "localhost/umkim-thin/servarr-bootstrap"),
 		BootstrapContext: env("UMKIM_THIN_BOOTSTRAP_CONTEXT", "/opt/umkim-thin/bootstrap"),
-		BuilderImage:     env("UMKIM_THIN_BUILDER_IMAGE", "gcr.io/kaniko-project/executor:v1.23.2-debug@sha256:fb6d29da5792b6b9886bb132d1bb600bec79a47a31e4c152df3e52de9c561a44"),
+		BuilderImage:     env("UMKIM_THIN_BUILDER_IMAGE", "gcr.io/kaniko-project/executor:v1.24.0-debug@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd"),
 		BuildNamespace:   env("UMKIM_THIN_BUILD_NAMESPACE", "umkim-thin-build"),
 		BootstrapNode:    env("UMKIM_THIN_BOOTSTRAP_NODE", ""),
 		GitSHA:           firstNonEmpty(env("UMKIM_THIN_GIT_SHA", ""), readFileTrim("/opt/umkim-thin/git-sha")),

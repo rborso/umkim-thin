@@ -162,12 +162,16 @@ nfs_mode: host                       # host | external
 nfs_export: /srv/nfs/umkim-thin
 nfs_server: "{{ ansible_default_ipv4.address }}"
 
-# Longhorn (optional shared backend; replicated, HA-capable)
-longhorn_chart_version: "1.6.2"
+# Longhorn (optional shared backend; replicated, HA-capable).
+# Longhorn only supports upgrading one minor version at a time. A fresh install
+# may jump straight to this version; an existing older install must be stepped
+# through the intermediate minors (1.6 -> 1.7 -> ... -> 1.13) before this role
+# is run. See docs/storage.md.
+longhorn_chart_version: "1.13.0"
 # The console's backup snapshots application PVCs through the standard
 # snapshot.storage.k8s.io API; the installer provides the controller and this
 # class for Longhorn's driver.
-longhorn_snapshotter_version: v8.7.0
+longhorn_snapshotter_version: v8.7.1
 longhorn_snapshot_class: longhorn-snapshot
 longhorn_storage_class: longhorn-rwo
 longhorn_rwx_storage_class: longhorn-rwx

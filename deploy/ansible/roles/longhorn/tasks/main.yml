@@ -70,6 +70,11 @@
     - { name: disable-revision-counter, value: "false" }
     - { name: replica-replenishment-wait-interval, value: "600" }
     - { name: node-down-pod-deletion-policy, value: "delete-both-statefulset-and-deployment-pod" }
+    # Longhorn's manager upgrade is followed by an engine upgrade. A limit of 1
+    # lets each volume migrate its engine (one at a time per node) without
+    # requiring a manual UI action after a platform upgrade. 0 would leave old
+    # engines running indefinitely.
+    - { name: concurrent-automatic-engine-upgrade-per-node-limit, value: "1" }
   changed_when: false
   failed_when: false
 

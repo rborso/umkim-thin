@@ -11,9 +11,9 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -o /out/umkim-thin ./cmd/umkim-thin
 
-FROM ghcr.io/lldap/lldap@sha256:2a8454b668c1aba7157e832eab0e242e1e7eb5fb7591d7e7774ba05286511ca8 AS lldap
+FROM ghcr.io/lldap/lldap:v0.6.4@sha256:e788c81d3533c9af927d0ec077103f36c298b542223366da965d39ad3af89703 AS lldap
 
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 65532 -s /sbin/nologin app
 COPY --from=build /out/umkim-thin /usr/local/bin/umkim-thin
 COPY --from=lldap /app/lldap_set_password /usr/local/bin/lldap_set_password

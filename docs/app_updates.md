@@ -181,5 +181,9 @@ Environment/lab fixes that the product path does not need:
   version from the chart version.
 
 Not part of this change: the platform components (Authelia, LLDAP, Traefik,
-Helm, Kaniko, identity nginx) remain behind upstream and are a separate, tested
-platform bump.
+Helm, Kaniko, identity nginx) remained behind upstream and were a separate,
+tested platform bump. **v0.3.44** is that bump: Authelia 4.39.28, LLDAP v0.6.4,
+Valkey 9.2.2, nginx 1.30.9, Alpine 3.25, Helm 3.22.2, kubectl 1.37.3, Kaniko
+v1.24.0, Calico 3.33.1 and Longhorn 1.13.0 (stepped one minor at a time).
+Traefik stays with the version k3s v1.37.3 ships (3.7.19); moving to 3.8.x
+needs a separate decision to replace k3s's packaged addon.

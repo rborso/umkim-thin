@@ -299,10 +299,38 @@ The state file is `/etc/umkim-thin/storage.yml`; `/etc/mdadm.conf` and
 
 Longhorn is a CSI driver, but Kubernetes does not ship the snapshot API and
 Longhorn's chart does not install it. The HA installer therefore installs the
-`external-snapshotter` CRDs and controller (pinned `v8.7.0`) and one
+`external-snapshotter` CRDs and controller (pinned `v8.7.1`) and one
 `longhorn-snapshot` VolumeSnapshotClass, which the console's backup uses to
 snapshot every application PVC (`docs/backup.md`). The class uses
 `deletionPolicy: Delete`, so deleting an archive deletes its snapshots.
+
+## Upgrading Longhorn
+
+Longhorn only supports upgrading one minor version at a time
+(`x.y.* -> x.(y+1).*`); a Helm upgrade that skips a minor fails its pre-upgrade
+check. A fresh HA install can go straight to the pinned chart, but an existing
+install must be stepped through every intermediate minor first. The Longhorn
+chart repository does not publish every patch: for example the 1.8 line ends at
+chart **1.8.2** (there is no 1.8.3 chart). With the current target (1.13.0) from
+the 2026-12 lab:
+
+```bash
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+helm repo add longhorn https://charts.longhorn.io
+helm repo update
+helm get values longhorn -n longhorn-system -o yaml > /tmp/lh-values.yaml
+for v in 1.7.3 1.8.2 1.9.2 1.10.5 1.11.3 1.12.2 1.13.0; do
+  helm upgrade longhorn longhorn/longhorn -n longhorn-system \
+    --version "$v" -f /tmp/lh-values.yaml --wait --timeout 20m
+done
+```
+
+Before each step, confirm every attached volume is `healthy`; after each, wait
+for the `longhorn-manager` DaemonSet. Set
+`concurrent-automatic-engine-upgrade-per-node-limit` to `1` so volumes migrate
+their engine image one at a time instead of staying on the old engine. The
+runner upgrades Longhorn only while no volume is faulted: a faulted volume can
+lose its only usable replica during the upgrade.
 
 ## Teardown
 

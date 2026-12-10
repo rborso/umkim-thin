@@ -73,7 +73,7 @@ Use four distinct things and never conflate them:
 
 | Thing | Example | Source of truth |
 |---|---|---|
-| Platform version | k3s `v1.36.5+k3s1`, Helm `3.16.3` | installer / `install.sh` |
+| Platform version | k3s `v1.37.3+k3s1`, Helm `3.22.2` | installer / `install.sh` |
 | Chart version | `nextcloud-0.1.16` | `Chart.yaml` `version` |
 | App version | Nextcloud `35.0.2` | `Chart.yaml` `appVersion` |
 | Image | `nextcloud:35.0.2-apache` | chart values, exact tag/digest |

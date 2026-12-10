@@ -35,7 +35,6 @@
     dest: /tmp/calico.yaml
     mode: '0644'
     force: true
-  when: calico_ds.rc != 0
 
 # The manifest ships CALICO_IPV4POOL_CIDR commented out, so Calico would create
 # its pool at 192.168.0.0/16. Pin it to pod_cidr so it matches what the firewall
@@ -49,7 +48,6 @@
     sed -i -E '/- name: CALICO_IPV4POOL_CIDR/{n;s|^([[:space:]]*)#?[[:space:]]*value:.*|\1  value: "{{ pod_cidr }}"|}' "$f"
     grep -A1 'name: CALICO_IPV4POOL_CIDR' "$f"
   changed_when: false
-  when: calico_ds.rc != 0
 
 # The nodes share a subnet, so native BGP routing is enough; IPIP encapsulation
 # also interacts badly with the host firewall's FORWARD path.
@@ -58,7 +56,6 @@
     path: /tmp/calico.yaml
     regexp: '(?s)(- name: CALICO_IPV4POOL_IPIP\s*\n\s*value: )"Always"'
     replace: '\1"Never"'
-  when: calico_ds.rc != 0
 
 - name: calico | apply the manifest
   ansible.builtin.command:
@@ -67,7 +64,6 @@
     KUBECONFIG: "{{ calico_kubeconfig }}"
   register: calico_apply
   changed_when: "'created' in calico_apply.stdout or 'configured' in calico_apply.stdout"
-  when: calico_ds.rc != 0
 
 - name: calico | set IP autodetection on calico-node
   ansible.builtin.command:

@@ -3,6 +3,10 @@ namespace: identity
 enabled: true
 createNamespace: false
 
+# Small init image for the wait containers. Keep it on the same Alpine release
+# as the console/platform images so a bump is a single change.
+alpineImage: docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+
 cluster:
   # Service DNS address (kube-dns). nginx's `resolver` directive needs an IP,
   # not a Service name, and the invite page resolves the console at request
@@ -19,7 +23,7 @@ lldap:
   # Required when deploy is false (an external directory); otherwise the chart
   # points Authelia at the in-cluster Service.
   externalUrl: ""
-  image: ghcr.io/lldap/lldap@sha256:2a8454b668c1aba7157e832eab0e242e1e7eb5fb7591d7e7774ba05286511ca8
+  image: ghcr.io/lldap/lldap:v0.6.4@sha256:e788c81d3533c9af927d0ec077103f36c298b542223366da965d39ad3af89703
   ldapPort: 3890
   httpPort: 17170
   # Required. Set these when installing the chart directly; the provisioned
@@ -56,7 +60,7 @@ lldap:
 # do not.
 valkey:
   enabled: true
-  image: docker.io/valkey/valkey:9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
+  image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
   # Set by the installer to the generated Authelia session secret. Empty keeps
   # the in-cluster Valkey unauthenticated (chart-only installs).
   password: ""
@@ -68,7 +72,7 @@ valkey:
       memory: 128Mi
 
 authelia:
-  image: ghcr.io/authelia/authelia:4.38.19@sha256:46021dc20efdcc5cdc38a29e3050b8835429a155ae6215388ed3b793a02eb0ab
+  image: ghcr.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
   port: 9091
   # Login/password-reset page theme: dark (default), light, grey or auto.
   # The console stores the operator's choice in identity-settings.yml; leaving
@@ -124,7 +128,7 @@ authelia:
 # address, not a public URL: nginx resolves it at request time.
 signup:
   enabled: false
-  image: docker.io/library/nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+  image: docker.io/library/nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5
   redeemURL: ""
 
 traefik:

@@ -80,7 +80,7 @@ DATA_DIR="${UMKIM_THIN_DATA_DIR:-/var/lib/umkim-thin}"
 STATE_DIR="${UMKIM_THIN_STATE_DIR:-/etc/umkim-thin}"
 # Writable root mounted at /backups; the console creates new targets below it.
 BACKUP_ROOT="${UMKIM_THIN_BACKUP_ROOT_HOST:-/srv/umkim-thin/backups}"
-HELM_VERSION="3.16.3"
+HELM_VERSION="3.22.2"
 K3S_CHANNEL="${K3S_CHANNEL:-stable}"
 WG_PORT="${WG_PORT:-51820}"
 WG_ENDPOINT="${WG_ENDPOINT:-}"
@@ -1011,7 +1011,7 @@ UMKIM_THIN_KUBECTL=/usr/local/bin/kubectl
 UMKIM_THIN_CONSOLE_IMAGE=$IMAGE
 UMKIM_THIN_BOOTSTRAP_IMAGE=localhost/umkim-thin/servarr-bootstrap
 UMKIM_THIN_BOOTSTRAP_CONTEXT=/opt/umkim-thin/bootstrap
-UMKIM_THIN_BUILDER_IMAGE=gcr.io/kaniko-project/executor:v1.23.2-debug@sha256:fb6d29da5792b6b9886bb132d1bb600bec79a47a31e4c152df3e52de9c561a44
+UMKIM_THIN_BUILDER_IMAGE=gcr.io/kaniko-project/executor:v1.24.0-debug@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
 UMKIM_THIN_BUILD_NAMESPACE=umkim-thin-build
 UMKIM_THIN_BOOTSTRAP_NODE=$(hostname)
 UMKIM_THIN_CONSOLE_ADMIN_USER=admin

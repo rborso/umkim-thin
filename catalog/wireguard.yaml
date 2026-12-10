@@ -16,8 +16,11 @@ links:
 
 chart:
   ref: https://github.com/rborso/umkim-thin/tree/main/charts/wireguard-gateway
-  version: 0.1.8
+  version: 0.1.9
   versions:
+    - version: 0.1.9
+      appVersion: 1.0.0
+      channel: stable
     - version: 0.1.8
       appVersion: 1.0.0
       channel: stable

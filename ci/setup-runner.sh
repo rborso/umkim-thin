@@ -15,8 +15,8 @@ echo ">> ansible collections"
 ansible-galaxy collection install ansible.posix >/dev/null
 
 echo ">> helm / kubectl"
-helm_version=3.16.3
-kubectl_version=1.32.0
+helm_version=3.22.2
+kubectl_version=1.37.3
 command -v helm >/dev/null 2>&1 || {
   helm_tar="helm-v${helm_version}-linux-amd64.tar.gz"
   curl -fsSL "https://get.helm.sh/${helm_tar}" -o "/tmp/${helm_tar}"
