@@ -10,6 +10,7 @@ export async function verifyBootstrap(
     sonarr?: string;
     radarr?: string;
     jellyfinApiKey?: string;
+    bindery?: string;
   },
 ): Promise<void> {
   if (config.components.prowlarr && keys.prowlarr) {
@@ -26,6 +27,12 @@ export async function verifyBootstrap(
   }
   if (config.components.seerr) {
     await verifySeerr(config);
+  }
+  if (config.components.bindery && keys.bindery) {
+    await verifyBindery(config, keys.bindery);
+  }
+  if (config.components.calibreweb) {
+    await verifyCalibreWeb(config);
   }
   console.log('==> Verification passed');
 }
@@ -258,4 +265,30 @@ async function seerrSettingsHeaders(
     throw new Error('Verification failed: Seerr settings auth unavailable');
   }
   return { 'X-Api-Key': main.apiKey };
+}
+
+async function verifyBindery(config: BootstrapConfig, apiKey: string): Promise<void> {
+  const base = config.urls.bindery.replace(/\/$/, '');
+  const headers = { 'X-Api-Key': apiKey };
+  const servers = await httpJson<Array<{ url?: string }>>('GET', `${base}/api/v1/prowlarr`, {
+    headers,
+  });
+  if (!servers.some((s) => (s.url ?? '').includes('prowlarr'))) {
+    console.log('WARN: Bindery has no Prowlarr server configured — add it in Bindery Settings');
+  }
+  const clients = await httpJson<Array<{ type?: string }>>(
+    'GET',
+    `${base}/api/v1/downloadclient`,
+    { headers },
+  );
+  if (!clients.some((c) => c.type === 'qbittorrent')) {
+    throw new Error('Verification failed: Bindery has no qBittorrent download client');
+  }
+}
+
+async function verifyCalibreWeb(config: BootstrapConfig): Promise<void> {
+  const response = await http('GET', `${config.urls.calibreweb.replace(/\/$/, '')}/login`);
+  if (!response.ok) {
+    throw new Error(`Verification failed: Calibre-Web login page HTTP ${response.status}`);
+  }
 }

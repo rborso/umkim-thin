@@ -147,6 +147,8 @@ image. Users who need commercial use must ask the upstream author.
 | Prowlarr | GPL-3.0 | https://github.com/Prowlarr/Prowlarr |
 | qBittorrent | GPL-2.0-or-later source; GPL-3.0-or-later binary with OpenSSL exception | https://github.com/qbittorrent/qBittorrent |
 | FlareSolverr | MIT | https://github.com/FlareSolverr/FlareSolverr |
+| Bindery (optional books component) | MIT | https://github.com/vavallee/bindery |
+| Calibre-Web Automated (optional books component) | GPL-3.0 | https://github.com/crocodilestick/Calibre-Web-Automated |
 | Jellyfin LDAP authentication plugin | MIT | https://github.com/jellyfin/jellyfin-plugin-ldapauth |
 | LinuxServer.io image packaging | GPL-3.0 | https://github.com/linuxserver/docker-jellyfin (and the sibling images) |
 

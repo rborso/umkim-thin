@@ -7,6 +7,8 @@ export interface BootstrapComponents {
   prowlarr: boolean;
   qbittorrent: boolean;
   flaresolverr: boolean;
+  bindery: boolean;
+  calibreweb: boolean;
 }
 
 // The qBittorrent connection limits. They default to the values the chart has
@@ -31,6 +33,7 @@ export interface BootstrapConfig {
   jellyfinAdminUser: string;
   jellyfinAdminPassword: string;
   jellyfinLanguage: string;
+  calibrewebAdminPassword: string;
   servarrUsername: string;
   servarrPassword: string;
   defaultMediaLanguage: string;
@@ -47,6 +50,8 @@ export interface BootstrapConfig {
     jellyfin: string;
     seerr: string;
     flaresolverr: string;
+    bindery: string;
+    calibreweb: string;
   };
   configPaths: {
     prowlarr: string;
@@ -59,6 +64,7 @@ export interface BootstrapConfig {
     sonarr: string;
     radarr: string;
     lidarr: string;
+    bindery: string;
   };
   artifactsDir: string;
   jellyfinApiKeyFile: string;
@@ -127,6 +133,10 @@ function loadComponents(): BootstrapComponents {
     prowlarr: parseBool('BOOTSTRAP_ENABLE_PROWLARR', true),
     qbittorrent: parseBool('BOOTSTRAP_ENABLE_QBITTORRENT', true),
     flaresolverr: parseBool('BOOTSTRAP_ENABLE_FLARESOLVERR', true),
+    // Books are opt-in in the chart; default off here too so a standalone run
+    // without the chart's flags never waits on Services that do not exist.
+    bindery: parseBool('BOOTSTRAP_ENABLE_BINDERY', false),
+    calibreweb: parseBool('BOOTSTRAP_ENABLE_CALIBREWEB', false),
   };
 }
 
@@ -135,7 +145,7 @@ export function loadConfig(): BootstrapConfig {
   const mediaLanguage = (process.env.DEFAULT_MEDIA_LANGUAGE?.trim() || 'en').toLowerCase();
   const needsJellyfinCreds = components.jellyfin || components.seerr;
   const needsArrPassword =
-    components.prowlarr || components.sonarr || components.radarr || components.lidarr;
+    components.prowlarr || components.sonarr || components.radarr || components.lidarr || components.bindery;
 
   return {
     qbtUsername: process.env.QBITTORRENT_USERNAME?.trim() || 'admin',
@@ -144,6 +154,7 @@ export function loadConfig(): BootstrapConfig {
     jellyfinAdminUser: optionalWhen(needsJellyfinCreds, 'JELLYFIN_ADMIN_USER', 'admin'),
     jellyfinAdminPassword: optionalWhen(needsJellyfinCreds, 'JELLYFIN_ADMIN_PASSWORD'),
     jellyfinLanguage: process.env.JELLYFIN_LANGUAGE?.trim() || mediaLanguage,
+    calibrewebAdminPassword: optionalWhen(components.calibreweb, 'CALIBREWEB_ADMIN_PASSWORD'),
     servarrUsername: process.env.SERVARR_USERNAME?.trim() || 'admin',
     servarrPassword: optionalWhen(needsArrPassword, 'SERVARR_PASSWORD'),
     defaultMediaLanguage: mediaLanguage,
@@ -172,6 +183,10 @@ export function loadConfig(): BootstrapConfig {
       flaresolverr:
         process.env.FLARESOLVERR_URL ??
         'http://servarr-flaresolverr.servarr.svc.cluster.local:8191',
+      bindery:
+        process.env.BINDERY_URL ?? 'http://servarr-bindery.servarr.svc.cluster.local:8787',
+      calibreweb:
+        process.env.CALIBREWEB_URL ?? 'http://servarr-calibreweb.servarr.svc.cluster.local:8083',
     },
     configPaths: {
       prowlarr: process.env.PROWLARR_CONFIG_PATH ?? '/config/prowlarr/config.xml',
@@ -189,6 +204,7 @@ export function loadConfig(): BootstrapConfig {
       sonarr: process.env.SONARR_API_KEY?.trim() ?? '',
       radarr: process.env.RADARR_API_KEY?.trim() ?? '',
       lidarr: process.env.LIDARR_API_KEY?.trim() ?? '',
+      bindery: process.env.BINDERY_API_KEY?.trim() ?? '',
     },
     artifactsDir: process.env.BOOTSTRAP_ARTIFACTS_DIR ?? '/tmp/bootstrap-artifacts',
     jellyfinApiKeyFile: process.env.JELLYFIN_API_KEY_FILE ?? '/tmp/jellyfin-api-key',

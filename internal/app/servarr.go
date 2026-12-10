@@ -312,6 +312,9 @@ func (in *Installer) EnsureServarrSecret() error {
 	set("QBITTORRENT_PASSWORD", randomPassword())
 	set("SERVARR_PASSWORD", randomPassword())
 	set("JELLYFIN_ADMIN_PASSWORD", randomPassword())
+	// Calibre-Web Automated's initial admin password, changed by the bootstrap
+	// from the image default (admin123) on first run.
+	set("CALIBREWEB_ADMIN_PASSWORD", randomPassword())
 
 	if keys, ok := in.getSecret(ServarrNamespace, servarrAPIKeysSecret); ok {
 		for secretKey, envKey := range map[string]string{
@@ -319,6 +322,7 @@ func (in *Installer) EnsureServarrSecret() error {
 			"radarr-api-key":   "RADARR_API_KEY",
 			"prowlarr-api-key": "PROWLARR_API_KEY",
 			"lidarr-api-key":   "LIDARR_API_KEY",
+			"bindery-api-key":  "BINDERY_API_KEY",
 		} {
 			if v := keys[secretKey]; v != "" && data[envKey] != v {
 				data[envKey] = v

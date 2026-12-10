@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { configureBindery } from './api/bindery.js';
 import { configureLidarr } from './api/lidarr.js';
 import { configureQBittorrent } from './api/qbittorrent.js';
 import { configureProwlarr, syncProwlarrIndexers } from './api/prowlarr.js';
@@ -12,6 +13,7 @@ import {
   waitForProwlarrApi,
   waitForServices,
 } from './lib/wait-for-url.js';
+import { setupCalibreWeb } from './ui/calibreweb.setup.js';
 import { setupJellyfin } from './ui/jellyfin.setup.js';
 import { setupSeerr } from './ui/seerr.setup.js';
 import { verifyBootstrap } from './verify.js';
@@ -51,6 +53,12 @@ async function main(): Promise<void> {
   }
   if (components.seerr) {
     serviceChecks.push({ url: `${config.urls.seerr}/`, label: 'Seerr' });
+  }
+  if (components.bindery) {
+    serviceChecks.push({ url: `${config.urls.bindery}/api/v1/health`, label: 'Bindery' });
+  }
+  if (components.calibreweb) {
+    serviceChecks.push({ url: `${config.urls.calibreweb}/login`, label: 'Calibre-Web' });
   }
   await waitForServices(serviceChecks);
 
@@ -129,6 +137,13 @@ async function main(): Promise<void> {
     console.log('==> Phase 3b: Lidarr (skipped — disabled)');
   }
 
+  if (components.bindery && config.apiKeys.bindery) {
+    console.log('==> Phase 4: Bindery');
+    await configureBindery(config, prowlarrApiKey);
+  } else {
+    console.log('==> Phase 4: Bindery (skipped — disabled or no API key)');
+  }
+
   let jellyfinApiKey: string | undefined;
   if (components.jellyfin) {
     console.log('==> Phase 5: Jellyfin');
@@ -151,12 +166,20 @@ async function main(): Promise<void> {
     console.log('==> Phase 6: Seerr (skipped — disabled or missing Sonarr/Radarr)');
   }
 
+  if (components.calibreweb) {
+    console.log('==> Phase 6b: Calibre-Web Automated');
+    await setupCalibreWeb(config);
+  } else {
+    console.log('==> Phase 6b: Calibre-Web (skipped — disabled)');
+  }
+
   console.log('==> Verification');
   await verifyBootstrap(config, {
     prowlarr: prowlarrApiKey,
     sonarr: sonarrApiKey,
     radarr: radarrApiKey,
     jellyfinApiKey,
+    bindery: config.apiKeys.bindery || undefined,
   });
 
   console.log('==> Bootstrap completed successfully');

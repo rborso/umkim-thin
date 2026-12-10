@@ -30,7 +30,7 @@ resolves; an entry that names a check nothing carries fails the static gate.
 | mealie | auto-tested | 0.1.8 | 2026-12-09 (agent) |
 | nextcloud | auto-tested | 0.1.23 | 2026-12-09 (agent) |
 | paperless | auto-tested | 0.1.16 | 2026-12-09 (agent) |
-| servarr | auto-tested | 0.3.10 | 2026-12-09 (agent) |
+| servarr | auto-checked | 0.3.11 | 2026-12-09 (agent) **stale** - verified on 0.3.10 |
 | sparkyfitness | auto-tested | 0.1.5 | 2026-12-09 (agent) |
 | vaultwarden | auto-tested | 0.1.3 | 2026-12-09 (agent) |
 | vikunja | auto-tested | 0.1.4 | 2026-12-09 (agent) |
@@ -182,6 +182,8 @@ Human pass 2026-12-09 by agent on chart 0.1.16 (single, ha):
 - `auth_challenge` - apps.spec.ts
 - `authenticated_request_reaches_app` - apps.spec.ts
 - `tenant_ui_servarr` - journeys/tenant.spec.ts
+- `books_tenant_login` - journeys/books.spec.ts
+- `books_request_flow` - journeys/books.spec.ts
 
 Human pass 2026-12-09 by agent on chart 0.3.10 (single, ha):
 

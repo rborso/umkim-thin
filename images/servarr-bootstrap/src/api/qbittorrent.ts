@@ -83,7 +83,8 @@ export async function configureQBittorrent(config: BootstrapConfig): Promise<voi
     { headers: authHeaders() },
   );
   const categoryNames = new Set(Object.keys(categories));
-  for (const category of ['prowlarr', 'tv', 'movies']) {
+  const wantedCategories = ['prowlarr', 'tv', 'movies', ...(config.components.bindery ? ['books'] : [])];
+  for (const category of wantedCategories) {
     if (!categoryNames.has(category)) {
       await http('POST', `${base}/api/v2/torrents/createCategory`, {
         headers: authHeaders(),
