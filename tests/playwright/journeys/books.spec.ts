@@ -49,17 +49,19 @@ test.describe('books library (optional servarr components)', () => {
     expect(response?.status(), 'bindery loads past the portal').toBe(200);
     await expect(page.locator('body')).toContainText(/bindery|library|add to library/i);
 
-    const title = `CI Books Journey ${RUN}`;
+    const title = `CI Books Journey ${RUN}-${Date.now()}`;
     const created = await postBook(ctx, base, title);
-    expect([200, 201], `manual book create -> ${created.status}`).toContain(created.status);
+    // 409 on a same-run retry means the earlier attempt already filed it.
+    expect([200, 201, 409], `manual book create -> ${created.status}`).toContain(created.status);
 
     const wanted = await ctx.get(`${base}/api/v1/book?status=wanted`, {
       headers: { 'X-Requested-With': 'bindery-ui' },
     });
     expect(wanted.status(), 'wanted list').toBe(200);
-    const books = (await wanted.json()) as Array<{ title?: string }>;
+    const payload = (await wanted.json()) as unknown;
+    const books = extractBooks(payload);
     expect(
-      Array.isArray(books) ? books.some((b) => b.title === title) : false,
+      books.some((b) => b.title === title),
       'the requested book is in the wanted list',
     ).toBe(true);
   });
@@ -98,6 +100,20 @@ async function postBook(
     },
   });
   return { status: retry.status() };
+}
+
+// Bindery lists may be a bare array or a paginated {items:[...]} envelope.
+function extractBooks(payload: unknown): Array<{ title?: string }> {
+  if (Array.isArray(payload)) {
+    return payload as Array<{ title?: string }>;
+  }
+  if (payload && typeof payload === 'object') {
+    const items = (payload as Record<string, unknown>).items;
+    if (Array.isArray(items)) {
+      return items as Array<{ title?: string }>;
+    }
+  }
+  return [];
 }
 
 function extractCsrfToken(value: unknown): string | undefined {
