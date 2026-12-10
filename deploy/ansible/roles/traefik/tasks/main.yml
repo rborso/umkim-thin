@@ -102,7 +102,13 @@
 
 - name: apply the Traefik HelmChartConfig
   ansible.builtin.command:
-    cmd: /usr/local/bin/kubectl apply -f {{ state_dir }}/traefik-config.yaml
+    # Server-side apply: k3s's own HelmChartConfig predates this file and can
+    # carry a last-applied annotation with a stale resourceVersion. Client-side
+    # apply then rejects the update with "metadata.resourceVersion: Invalid
+    # value: 0: must be specified for an update". SSA merges by field and does
+    # not need resourceVersion; --force-conflicts takes ownership of the fields
+    # the platform manages.
+    cmd: /usr/local/bin/kubectl apply --server-side --force-conflicts -f {{ state_dir }}/traefik-config.yaml
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   register: apply_traefik
