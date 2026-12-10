@@ -18,10 +18,11 @@ chart:
   ref: https://github.com/rborso/umkim-thin/tree/main/charts/wireguard-gateway
   version: 0.1.9
   versions:
+    # Platform charts are packaged current-only (scripts/package-charts.sh
+    # keeps one version of each), unlike the catalog/app charts' current+N-1
+    # pair. Advertising a previous platform version here would point Helm at a
+    # tarball the mirror does not carry.
     - version: 0.1.9
-      appVersion: 1.0.0
-      channel: stable
-    - version: 0.1.8
       appVersion: 1.0.0
       channel: stable
 
