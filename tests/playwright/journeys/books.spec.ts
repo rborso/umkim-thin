@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Browser } from '@playwright/test';
 import { portalSession, PORTAL_USER, PORTAL_PASS, ZONE } from '../lib/session';
 
 // Books (optional Servarr components: Bindery + Calibre-Web Automated).
@@ -18,45 +18,55 @@ const RUN = (process.env.UMKIM_THIN_CI_RUN || 'local').replace(/[^A-Za-z0-9-]/g,
 const binderyHost = ZONE ? `bindery.${ZONE}` : '';
 const booksHost = ZONE ? `books.${ZONE}` : '';
 
+async function tenantPage(browser: Browser) {
+  const ctx = await portalSession({ username: user, password: pass });
+  const state = await ctx.storageState();
+  const context = await browser.newContext({
+    storageState: state,
+    ignoreHTTPSErrors: process.env.UMKIM_THIN_STRICT_TLS !== '1',
+  });
+  return { ctx, page: await context.newPage() };
+}
+
 test.describe('books library (optional servarr components)', () => {
   test.skip(!enabled, 'books components not enabled on this target (UMKIM_THIN_BOOKS!=1)');
   test.skip(!user || !pass, 'portal user not set');
   test.skip(!ZONE, 'UMKIM_THIN_ZONE not set');
 
-  test('tenant signs in to the books library @check:books_tenant_login', async () => {
-    const ctx = await portalSession({ username: user, password: pass });
-    const page = await ctx.newPage();
+  test('tenant signs in to the books library @check:books_tenant_login', async ({ browser }) => {
+    const { page } = await tenantPage(browser);
     const response = await page.goto(`https://${booksHost}/`, { waitUntil: 'domcontentloaded' });
     expect(response?.status(), 'books library loads past the portal').toBe(200);
     expect(page.url()).not.toContain(`https://${booksHost}/login`);
     await expect(page.locator('body')).toContainText(/library|calibre|books/i);
   });
 
-  test('tenant files a book request in Bindery @check:books_request_flow', async () => {
-    const ctx = await portalSession({ username: user, password: pass });
+  test('tenant files a book request in Bindery @check:books_request_flow', async ({ browser }) => {
+    const { ctx, page } = await tenantPage(browser);
     const base = `https://${binderyHost}`;
 
-    const page = await ctx.newPage();
     const response = await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     expect(response?.status(), 'bindery loads past the portal').toBe(200);
     await expect(page.locator('body')).toContainText(/bindery|library|add to library/i);
 
     const title = `CI Books Journey ${RUN}`;
-    const created = await postBook(ctx.request, base, title);
+    const created = await postBook(ctx, base, title);
     expect([200, 201], `manual book create -> ${created.status}`).toContain(created.status);
 
-    const wanted = await ctx.request.get(`${base}/api/v1/book?status=wanted`, {
+    const wanted = await ctx.get(`${base}/api/v1/book?status=wanted`, {
       headers: { 'X-Requested-With': 'bindery-ui' },
     });
     expect(wanted.status(), 'wanted list').toBe(200);
     const books = (await wanted.json()) as Array<{ title?: string }>;
-    expect(Array.isArray(books) ? books.some((b) => b.title === title) : false,
-      'the requested book is in the wanted list').toBe(true);
+    expect(
+      Array.isArray(books) ? books.some((b) => b.title === title) : false,
+      'the requested book is in the wanted list',
+    ).toBe(true);
   });
 });
 
 async function postBook(
-  request: { post: (url: string, opts?: unknown) => Promise<{ status: () => number }> },
+  request: APIRequestContext,
   base: string,
   title: string,
 ): Promise<{ status: number }> {
@@ -74,12 +84,8 @@ async function postBook(
     return { status: first.status() };
   }
   // Browser-session mutations need the CSRF double-submit token.
-  const tokenResponse = await (
-    request as unknown as {
-      get: (url: string) => Promise<{ status: () => number; json: () => Promise<unknown> }>;
-    }
-  ).get(`${base}/api/v1/auth/csrf`);
-  const token = extractCsrfToken(await tokenResponse.json());
+  const tokenResponse = await request.get(`${base}/api/v1/auth/csrf`);
+  const token = extractCsrfToken(await tokenResponse.json().catch(() => undefined));
   if (!token) {
     return { status: first.status() };
   }
