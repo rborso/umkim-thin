@@ -12,6 +12,50 @@ interface NamedRow {
   type?: string;
 }
 
+interface MetadataProfileRow {
+  id: number;
+  name?: string;
+  minPopularity?: number;
+  minPages?: number;
+  minEditionCount?: number;
+  skipMissingDate?: boolean;
+  skipMissingIsbn?: boolean;
+  skipPartBooks?: boolean;
+  allowedLanguages?: string;
+  unknownLanguageBehavior?: string;
+}
+
+interface QualityItemRow {
+  quality: string;
+  allowed: boolean;
+}
+
+interface QualityProfileRow {
+  id: number;
+  name?: string;
+  items?: QualityItemRow[];
+  cutoff?: string;
+  upgradeAllowed?: boolean;
+  preferredNarrators?: string[];
+  editionPreference?: string;
+}
+
+// ISO 639-1 -> 639-2 codes, the stored form Bindery's language filter uses.
+// Mirrors the console language set in arr-profiles.ts, so any language the
+// operator can pick for the stack can be wired here too.
+const LANGUAGE_CODES_3: Record<string, string> = {
+  ar: 'ara', cs: 'ces', da: 'dan', de: 'deu', el: 'ell', en: 'eng', es: 'spa',
+  fi: 'fin', fr: 'fra', he: 'heb', hu: 'hun', it: 'ita', ja: 'jpn', ko: 'kor',
+  nl: 'nld', no: 'nor', pl: 'pol', pt: 'por', ro: 'ron', ru: 'rus', sk: 'slk',
+  sv: 'swe', tr: 'tur', uk: 'ukr', zh: 'zho',
+};
+
+// Ebook format preference, best first. PDF (OCR scans parse as pdf too) stays
+// allowed but last: automatic search ranks it below every other format, so
+// it is grabbed only when no better-ranked release is on offer.
+const EBOOK_FORMAT_ORDER = ['epub', 'azw3', 'mobi', 'azw', 'pdf'];
+const AUDIO_FORMATS = new Set(['flac', 'm4b', 'm4a', 'mp3', 'ogg']);
+
 // Bindery's CWA mirror target: Bindery copies every imported ebook into this
 // folder (on the shared media volume); Calibre-Web Automated watches the same
 // directory as its ingest folder and converts + files it into the library.
@@ -57,6 +101,8 @@ export async function configureBindery(
   }
 
   await ensureQBittorrentClient(base, headers, config);
+
+  await ensureBinderyProfiles(base, headers, config);
 
   await httpJson('PUT', `${base}/api/v1/setting/cwa.ingest_path`, {
     headers,
@@ -124,4 +170,115 @@ async function ensureQBittorrentClient(
     },
   });
   console.log('==> Bindery: added qBittorrent download client (category books)');
+}
+
+// Language filter + ebook format ranking, the Bindery counterpart of the
+// Seerr/Arr profile wiring (original language, preferred-language quality
+// profile). Everything derives from the stack's configured media language,
+// so the filter follows whatever the operator selected at install time:
+//
+//   - the default metadata profile allows only that language (catalogue
+//     sync skips other-language books, search filters their releases out,
+//     and the import check refuses their files);
+//   - search.preferredLanguage ranks that language's releases first;
+//   - the E-Book quality profile prefers EPUB and ranks PDF last (still
+//     allowed), and becomes the default for newly added authors.
+async function ensureBinderyProfiles(
+  base: string,
+  headers: Record<string, string>,
+  config: BootstrapConfig,
+): Promise<void> {
+  const lang2 = config.defaultMediaLanguage.toLowerCase().split('-')[0];
+  const lang3 = LANGUAGE_CODES_3[lang2] ?? (lang2.length === 3 ? lang2 : '');
+
+  if (lang3) {
+    const profiles = await httpJson<MetadataProfileRow[]>('GET', `${base}/api/v1/metadataprofile`, {
+      headers,
+    });
+    const profile = [...profiles].sort((a, b) => a.id - b.id)[0];
+    if (profile && profile.allowedLanguages !== lang3) {
+      await httpJson('PUT', `${base}/api/v1/metadataprofile/${profile.id}`, {
+        headers,
+        body: {
+          name: profile.name,
+          minPopularity: profile.minPopularity,
+          minPages: profile.minPages,
+          minEditionCount: profile.minEditionCount,
+          skipMissingDate: profile.skipMissingDate,
+          skipMissingIsbn: profile.skipMissingIsbn,
+          skipPartBooks: profile.skipPartBooks,
+          allowedLanguages: lang3,
+          unknownLanguageBehavior: profile.unknownLanguageBehavior,
+        },
+      });
+      console.log(
+        `==> Bindery: metadata profile "${profile.name ?? profile.id}" allows only ${lang3} (${lang2})`,
+      );
+    } else if (profile) {
+      console.log(`==> Bindery: metadata profile already allows only ${lang3} (${lang2})`);
+    }
+    await httpJson('PUT', `${base}/api/v1/setting/search.preferredLanguage`, {
+      headers,
+      body: { value: lang3 },
+    });
+  } else {
+    console.log(
+      `WARN: Bindery: media language "${config.defaultMediaLanguage}" has no known ISO code; ` +
+        'language filter left unchanged',
+    );
+  }
+
+  const ebookItems = EBOOK_FORMAT_ORDER.map((quality) => ({ quality, allowed: true }));
+  const raw = await httpJson<QualityProfileRow[] | { items?: QualityProfileRow[] }>(
+    'GET',
+    `${base}/api/v1/qualityprofile`,
+    { headers },
+  );
+  const profiles = Array.isArray(raw) ? raw : (raw.items ?? []);
+  let ebook = profiles.find((p) => p.name === 'E-Book');
+  if (!ebook) {
+    ebook = await httpJson<QualityProfileRow>('POST', `${base}/api/v1/qualityprofile`, {
+      headers,
+      body: { name: 'E-Book', items: ebookItems, cutoff: 'epub', upgradeAllowed: false },
+    });
+    console.log('==> Bindery: created E-Book quality profile (EPUB first, PDF last)');
+  } else {
+    const audioItems = (ebook.items ?? []).filter((item) => AUDIO_FORMATS.has(item.quality));
+    const items = [...ebookItems, ...audioItems];
+    if (JSON.stringify(items) !== JSON.stringify(ebook.items ?? [])) {
+      await httpJson('PUT', `${base}/api/v1/qualityprofile/${ebook.id}`, {
+        headers,
+        body: {
+          name: ebook.name,
+          items,
+          cutoff: ebook.cutoff || 'epub',
+          upgradeAllowed: ebook.upgradeAllowed ?? false,
+          preferredNarrators: ebook.preferredNarrators ?? [],
+          editionPreference: ebook.editionPreference ?? '',
+        },
+      });
+      console.log('==> Bindery: E-Book quality profile prefers EPUB, PDF only as last resort');
+    } else {
+      console.log('==> Bindery: E-Book quality profile already EPUB-first, PDF-last');
+    }
+  }
+
+  await httpJson('PUT', `${base}/api/v1/setting/author.default_quality_profile_id`, {
+    headers,
+    body: { value: String(ebook.id) },
+  });
+  try {
+    const assigned = await httpJson<{ updated?: number }>(
+      'POST',
+      `${base}/api/v1/authors/without-quality-profile`,
+      { headers, body: { qualityProfileId: ebook.id } },
+    );
+    if (assigned.updated) {
+      console.log(`==> Bindery: gave ${assigned.updated} author(s) without a profile the E-Book profile`);
+    }
+  } catch (error) {
+    console.log(
+      `WARN: Bindery: assigning the E-Book profile to profile-less authors failed (${error instanceof Error ? error.message : error})`,
+    );
+  }
 }
