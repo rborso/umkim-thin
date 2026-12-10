@@ -14,6 +14,9 @@ home:
   - route: calibreweb
     displayName: Books
     description: Browse the book library and send ebooks to your Kindle.
+  - route: bindery
+    displayName: Request books
+    description: Request ebooks by title or author.
 
 license:
   chart: Apache-2.0

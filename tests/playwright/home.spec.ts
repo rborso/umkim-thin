@@ -46,7 +46,8 @@ test.describe('home', () => {
     }
     if (installed('servarr')) {
       const servarr = (body.apps as HomeApp[]).filter((app) => app.name === 'servarr');
-      expect(servarr, 'Servarr is split into watch and request cards').toHaveLength(2);
+      const books = process.env.UMKIM_THIN_BOOKS === '1';
+      expect(servarr, 'Servarr is split into watch and request cards').toHaveLength(books ? 4 : 2);
       const watch = servarr.find((app) => app.route === 'jellyfin');
       const requestApp = servarr.find((app) => app.route === 'seerr');
       expect(watch?.displayName, 'Jellyfin card').toBe('Jellyfin');
@@ -55,6 +56,16 @@ test.describe('home', () => {
       expect(requestApp?.url, 'Seerr URL').toContain('servarr.');
       expect(watch?.description, 'Jellyfin description').toContain('Watch');
       expect(requestApp?.description, 'Seerr description').toContain('Request');
+      if (books) {
+        const library = servarr.find((app) => app.route === 'calibreweb');
+        const requestBooks = servarr.find((app) => app.route === 'bindery');
+        expect(library?.displayName, 'Books library card').toBe('Books');
+        expect(requestBooks?.displayName, 'Request books card').toBe('Request books');
+        expect(library?.url, 'Books library URL').toContain('books.');
+        expect(requestBooks?.url, 'Request books URL').toContain('bindery.');
+        expect(library?.description, 'Books library description').toContain('library');
+        expect(requestBooks?.description, 'Request books description').toContain('Request');
+      }
     }
     await ctx.dispose();
   });
